@@ -5,7 +5,7 @@ import (
 
 	"context"
 
-	"github.com/btcsuite/websocket"
+	"github.com/gorilla/websocket"
 	"github.com/cerera/core/chain"
 	"github.com/cerera/internal/logger"
 )

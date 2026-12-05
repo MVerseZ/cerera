@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/btcsuite/websocket"
+	"github.com/gorilla/websocket"
 	"github.com/cerera/internal/logger"
 	"github.com/cerera/internal/service"
 	"github.com/prometheus/client_golang/prometheus"

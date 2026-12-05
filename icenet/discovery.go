@@ -147,7 +147,7 @@ func (d *Discovery) initDHT() error {
 		dhtMode = dht.ModeAutoServer
 	}
 
-	kadDHT, err := dht.New(d.ctx, d.host,
+	kadDHT, err := dht.New(d.host,
 		dht.Mode(dhtMode),
 		dht.ProtocolPrefix("/cerera"),
 	)
