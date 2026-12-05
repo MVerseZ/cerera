@@ -1,12 +1,7 @@
 package types
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"math/big"
 	"testing"
@@ -17,7 +12,7 @@ import (
 
 func TestHexToAddress(t *testing.T) {
 	pk, _ := GenerateAccount()
-	currentNodeAddress := PubkeyToAddress(&pk.PublicKey)
+	currentNodeAddress := PubkeyToAddress(pk.PublicKey())
 	var addrStr = currentNodeAddress.Hex()
 	var resultAddr = HexToAddress(addrStr)
 	if resultAddr != currentNodeAddress {
@@ -29,7 +24,7 @@ func TestHexToAddress(t *testing.T) {
 
 func TestBytesToAddress(t *testing.T) {
 	pk, _ := GenerateAccount()
-	var currentNodeAddress = PubkeyToAddress(&pk.PublicKey)
+	var currentNodeAddress = PubkeyToAddress(pk.PublicKey())
 	var addrBytes = currentNodeAddress.Bytes()
 	var resultAddr = BytesToAddress(addrBytes)
 	if resultAddr != currentNodeAddress {
@@ -185,24 +180,12 @@ func BenchmarkAddressHex(b *testing.B) {
 
 func TestGeneratingAddress(t *testing.T) {
 	for n := 0; n < 50; n++ {
-		pk, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		// addr := PrivKeyToAddress(*pk)
+		pk, _ := GenerateAccount()
 
-		// file, _ := os.Create("PK_" + strconv.Itoa(n))
-		// defer file.Close()
-
-		pkbts, _ := x509.MarshalECPrivateKey(pk)
-		bts := pem.EncodeToMemory(&pem.Block{
-			Type:  "EC PK",
-			Bytes: pkbts,
-		})
-		if len(bts) <= 0 {
+		pkbts := EncodePrivateKeyToByte(pk)
+		if len(pkbts) <= 0 {
 			t.Error("Wrong key size")
 		}
-		// _, err := file.Write(bts)
-		// if err != nil {
-		// 	panic(err)
-		// }
 	}
 }
 

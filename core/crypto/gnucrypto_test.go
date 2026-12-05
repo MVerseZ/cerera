@@ -1,13 +1,9 @@
 package crypto
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
+	"crypto/mldsa"
 	"encoding/pem"
 	"fmt"
-	"math/big"
 	"testing"
 
 	"github.com/cerera/core/common"
@@ -16,28 +12,26 @@ import (
 )
 
 func TestKxAddress(t *testing.T) {
-	var curve = elliptic.P256()
-	var k1, err = ecdsa.GenerateKey(curve, rand.Reader)
+	var k1, err = GenerateKey()
 	if err != nil {
 		t.Error(err)
 	}
-	var addr = PubkeyToAddress(&k1.PublicKey)
-	var s, _ = PublicKeyToString(&k1.PublicKey)
+	var addr = PubkeyToAddress(k1.PublicKey())
+	var s, _ = PublicKeyToString(k1.PublicKey())
 	var pk, _ = PublicKeyFromString(s)
-	if pk.X == k1.X {
+	if !k1.PublicKey().Equal(pk) {
 		t.Fatal("diff keys")
 	}
 	fmt.Printf("=== EXEC	Generating address: %s\r\n", addr)
 }
 
 func TestKeyToAddress(t *testing.T) {
-	var curve = elliptic.P256()
-	var k1, err = ecdsa.GenerateKey(curve, rand.Reader)
+	var k1, err = GenerateKey()
 	if err != nil {
 		t.Error(err)
 	}
-	var addrPub = PubkeyToAddress(&k1.PublicKey)
-	var addrPriv = PrivKeyToAddress(*k1)
+	var addrPub = PubkeyToAddress(k1.PublicKey())
+	var addrPriv = PrivKeyToAddress(k1)
 	if addrPub != addrPriv {
 		t.Fatalf("Different addresses: %s %s", addrPub.String(), addrPriv.String())
 	}
@@ -45,14 +39,13 @@ func TestKeyToAddress(t *testing.T) {
 
 // TestEncodePublicKeyToByte tests the EncodePublicKeyToByte function.
 func TestEncodePublicKeyToByte(t *testing.T) {
-	// Generate a new ECDSA key pair
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := GenerateKey()
 	if err != nil {
 		t.Fatalf("Failed to generate key pair: %v", err)
 	}
 
 	// Encode the public key
-	pemEncodedPub := EncodePublicKeyToByte(&privateKey.PublicKey)
+	pemEncodedPub := EncodePublicKeyToByte(privateKey.PublicKey())
 
 	// Check if the encoded public key is not empty
 	if len(pemEncodedPub) == 0 {
@@ -62,18 +55,16 @@ func TestEncodePublicKeyToByte(t *testing.T) {
 
 // TestDecodePrivKey tests the DecodePrivKey function.
 func TestDecodePrivKey(t *testing.T) {
-	// Generate a new ECDSA key pair
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := GenerateKey()
 	if err != nil {
 		t.Fatalf("Failed to generate key pair: %v", err)
 	}
 
 	// Encode the private key to PEM format
-	x509Encoded, _ := x509.MarshalECPrivateKey(privateKey)
-	pemEncoded := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: x509Encoded})
+	pemEncoded := EncodePrivateKeyToToString(privateKey)
 
 	// Decode the private key
-	decodedPrivateKey, err := DecodePrivKey(string(pemEncoded))
+	decodedPrivateKey, err := DecodePrivKey(pemEncoded)
 	if err != nil {
 		t.Fatalf("Cannot decode pem key")
 	}
@@ -86,22 +77,18 @@ func TestDecodePrivKey(t *testing.T) {
 
 // TestDecodePrivateAndPublicKey tests the DecodePrivateAndPublicKey function.
 func TestDecodePrivateAndPublicKey(t *testing.T) {
-	// Generate a new ECDSA key pair
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := GenerateKey()
 	if err != nil {
 		t.Fatalf("Failed to generate key pair: %v", err)
 	}
 
-	// Encode the private key to PEM format
-	x509EncodedPriv, _ := x509.MarshalECPrivateKey(privateKey)
-	pemEncodedPriv := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: x509EncodedPriv})
-
-	// Encode the public key to PEM format
-	x509EncodedPub, _ := x509.MarshalPKIXPublicKey(&privateKey.PublicKey)
-	pemEncodedPub := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: x509EncodedPub})
+	pemEncodedPriv, pemEncodedPub := EncodeKeys(privateKey)
 
 	// Decode the private and public key
-	decodedPrivateKey, decodedPublicKey, _ := DecodePrivateAndPublicKey(string(pemEncodedPriv), string(pemEncodedPub))
+	decodedPrivateKey, decodedPublicKey, err := DecodePrivateAndPublicKey(pemEncodedPriv, pemEncodedPub)
+	if err != nil {
+		t.Fatalf("DecodePrivateAndPublicKey failed: %v", err)
+	}
 
 	// Check if the decoded private key matches the original private key
 	if !privateKey.Equal(decodedPrivateKey) {
@@ -109,15 +96,14 @@ func TestDecodePrivateAndPublicKey(t *testing.T) {
 	}
 
 	// Check if the decoded public key matches the original public key
-	if !privateKey.PublicKey.Equal(decodedPublicKey) {
+	if !privateKey.PublicKey().Equal(decodedPublicKey) {
 		t.Fatalf("Decoded public key does not match the original public key")
 	}
 }
 
 // TestEncodeKeys tests the EncodeKeys function.
 func TestEncodeKeys(t *testing.T) {
-	// Generate a new ECDSA key pair
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := GenerateKey()
 	if err != nil {
 		t.Fatalf("Failed to generate key pair: %v", err)
 	}
@@ -136,37 +122,20 @@ func TestEncodeKeys(t *testing.T) {
 	}
 
 	// Decode the private key
-	block, _ := pem.Decode([]byte(pemEncodedPriv))
-	x509Encoded := block.Bytes
-	decodedPrivateKey, err := x509.ParseECPrivateKey(x509Encoded)
+	decodedPrivateKey, err := DecodePrivKey(pemEncodedPriv)
 	if err != nil {
 		t.Fatalf("Failed to parse private key: %v", err)
 	}
-
-	// Decode the public key
-	// blockPub, _ := pem.Decode([]byte(pemEncodedPub))
-	// x509EncodedPub := blockPub.Bytes
-	// genericPublicKey, err := x509.ParsePKIXPublicKey(x509EncodedPub)
-	// if err != nil {
-	// 	t.Fatalf("Failed to parse public key: %v", err)
-	// }
-	// decodedPublicKey := genericPublicKey.(*ecdsa.PublicKey)
 
 	// Check if the decoded private key matches the original private key
 	if !privateKey.Equal(decodedPrivateKey) {
 		t.Fatalf("Decoded private key does not match the original private key")
 	}
-
-	// Check if the decoded public key matches the original public key
-	// if !privateKey.PublicKey.Equal(decodedPublicKey) {
-	// 	t.Fatalf("Decoded public key does not match the original public key")
-	// }
 }
 
 // TestEncodePrivateKeyToToString tests the EncodePrivateKeyToToString function.
 func TestEncodePrivateKeyToToString(t *testing.T) {
-	// Generate a new ECDSA key pair
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := GenerateKey()
 	if err != nil {
 		t.Fatalf("Failed to generate key pair: %v", err)
 	}
@@ -180,9 +149,7 @@ func TestEncodePrivateKeyToToString(t *testing.T) {
 	}
 
 	// Decode the private key
-	block, _ := pem.Decode([]byte(pemEncodedPriv))
-	x509Encoded := block.Bytes
-	decodedPrivateKey, err := x509.ParseECPrivateKey(x509Encoded)
+	decodedPrivateKey, err := DecodePrivKey(pemEncodedPriv)
 	if err != nil {
 		t.Fatalf("Failed to parse private key: %v", err)
 	}
@@ -258,23 +225,25 @@ func TestINRISeqHash(t *testing.T) {
 	}
 }
 
-// TestFromECDSAPub tests the FromECDSAPub function
-func TestFromECDSAPub(t *testing.T) {
-	// Test with valid key
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+// TestFromMLDSAPub tests the FromMLDSAPub function
+func TestFromMLDSAPub(t *testing.T) {
+	privateKey, err := GenerateKey()
 	if err != nil {
 		t.Fatalf("Failed to generate key: %v", err)
 	}
 
-	result := FromECDSAPub(&privateKey.PublicKey)
+	result := FromMLDSAPub(privateKey.PublicKey())
 	if len(result) == 0 {
-		t.Fatal("FromECDSAPub should return non-empty bytes")
+		t.Fatal("FromMLDSAPub should return non-empty bytes")
+	}
+	if len(result) != ChainParameters().PublicKeySize() {
+		t.Errorf("FromMLDSAPub should return %d bytes, got %d", ChainParameters().PublicKeySize(), len(result))
 	}
 
 	// Test with nil
-	resultNil := FromECDSAPub(nil)
+	resultNil := FromMLDSAPub(nil)
 	if resultNil != nil {
-		t.Error("FromECDSAPub with nil should return nil")
+		t.Error("FromMLDSAPub with nil should return nil")
 	}
 }
 
@@ -287,34 +256,58 @@ func TestGenerateKey(t *testing.T) {
 	if key == nil {
 		t.Fatal("GenerateKey should not return nil key")
 	}
-	if key.PublicKey.Curve == nil {
-		t.Fatal("GenerateKey should return key with valid curve")
+	if key.PublicKey() == nil {
+		t.Fatal("GenerateKey should return key with valid public key")
+	}
+}
+
+// TestSignVerify tests Sign and VerifySignature round-trip
+func TestSignVerify(t *testing.T) {
+	key, err := GenerateKey()
+	if err != nil {
+		t.Fatalf("Failed to generate key: %v", err)
+	}
+
+	msg := []byte("cerera post-quantum test message")
+	sig, err := Sign(msg, key)
+	if err != nil {
+		t.Fatalf("Sign failed: %v", err)
+	}
+	if len(sig) != SignatureLength {
+		t.Fatalf("signature should be %d bytes, got %d", SignatureLength, len(sig))
+	}
+
+	if !VerifySignature(key.PublicKey(), msg, sig) {
+		t.Fatal("VerifySignature should accept a valid signature")
+	}
+
+	// Tampered message must fail
+	if VerifySignature(key.PublicKey(), []byte("tampered"), sig) {
+		t.Fatal("VerifySignature should reject a tampered message")
+	}
+
+	// Wrong key must fail
+	other, err := GenerateKey()
+	if err != nil {
+		t.Fatalf("Failed to generate key: %v", err)
+	}
+	if VerifySignature(other.PublicKey(), msg, sig) {
+		t.Fatal("VerifySignature should reject a signature from a different key")
 	}
 }
 
 // TestCheckSignature tests the checkSignature function
 func TestCheckSignature(t *testing.T) {
-	// Test with valid signature
-	validSig := make([]byte, 65)
-	validSig[64] = 0
-	err := checkSignature(validSig)
-	if err != nil {
+	// Test with valid length
+	validSig := make([]byte, SignatureLength)
+	if err := checkSignature(validSig); err != nil {
 		t.Errorf("checkSignature should accept valid signature: %v", err)
 	}
 
 	// Test with invalid length
 	invalidSig := []byte{0, 1, 2}
-	err = checkSignature(invalidSig)
-	if err != ErrInvalidSignatureLen {
+	if err := checkSignature(invalidSig); err != ErrInvalidSignatureLen {
 		t.Errorf("checkSignature should return ErrInvalidSignatureLen for invalid length, got: %v", err)
-	}
-
-	// Test with invalid recovery ID
-	invalidRecoverId := make([]byte, 65)
-	invalidRecoverId[64] = 4
-	err = checkSignature(invalidRecoverId)
-	if err != ErrInvalidRecoveryID {
-		t.Errorf("checkSignature should return ErrInvalidRecoveryID for invalid recovery ID, got: %v", err)
 	}
 }
 
@@ -331,7 +324,7 @@ func TestGenerateAccount(t *testing.T) {
 
 // TestEncodePrivateKeyToByte tests the EncodePrivateKeyToByte function
 func TestEncodePrivateKeyToByte(t *testing.T) {
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := GenerateKey()
 	if err != nil {
 		t.Fatalf("Failed to generate key: %v", err)
 	}
@@ -350,13 +343,12 @@ func TestEncodePrivateKeyToByte(t *testing.T) {
 
 // TestDecodeByteToPublicKey tests the DecodeByteToPublicKey function
 func TestDecodeByteToPublicKey(t *testing.T) {
-	// Generate a key and encode it
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := GenerateKey()
 	if err != nil {
 		t.Fatalf("Failed to generate key: %v", err)
 	}
 
-	encodedPub := EncodePublicKeyToByte(&privateKey.PublicKey)
+	encodedPub := EncodePublicKeyToByte(privateKey.PublicKey())
 
 	// Decode it back
 	decodedPub, err := DecodeByteToPublicKey(encodedPub)
@@ -364,20 +356,18 @@ func TestDecodeByteToPublicKey(t *testing.T) {
 		t.Fatalf("DecodeByteToPublicKey failed: %v", err)
 	}
 
-	if !privateKey.PublicKey.Equal(decodedPub) {
+	if !privateKey.PublicKey().Equal(decodedPub) {
 		t.Fatal("Decoded public key should match original")
 	}
 
 	// Test with invalid data
-	_, err = DecodeByteToPublicKey([]byte("invalid pem"))
-	if err == nil {
+	if _, err = DecodeByteToPublicKey([]byte("invalid pem")); err == nil {
 		t.Error("DecodeByteToPublicKey should error on invalid data")
 	}
 
 	// Test with wrong block type
 	wrongBlock := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("invalid")})
-	_, err = DecodeByteToPublicKey(wrongBlock)
-	if err == nil {
+	if _, err = DecodeByteToPublicKey(wrongBlock); err == nil {
 		t.Error("DecodeByteToPublicKey should error on wrong block type")
 	}
 }
@@ -400,61 +390,58 @@ func TestBase58EncodeWithLeadingZeros(t *testing.T) {
 
 // TestPublicKeyFromStringError tests PublicKeyFromString with invalid input
 func TestPublicKeyFromStringError(t *testing.T) {
-	_, err := PublicKeyFromString("invalid hex")
-	if err == nil {
+	if _, err := PublicKeyFromString("invalid hex"); err == nil {
 		t.Error("PublicKeyFromString should error on invalid hex")
 	}
 
-	_, err = PublicKeyFromString("deadbeef")
-	if err == nil {
+	if _, err := PublicKeyFromString("deadbeef"); err == nil {
 		t.Error("PublicKeyFromString should error on invalid encoding")
 	}
 }
 
-// TestPublicKeyToStringError tests PublicKeyToString with nil curve
-func TestPublicKeyToStringError(t *testing.T) {
-	// This is hard to test since the function uses chainElliptic which is a constant
-	// But we can test with a valid key
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+// TestPublicKeyToString tests PublicKeyToString with a valid key
+func TestPublicKeyToString(t *testing.T) {
+	privateKey, err := GenerateKey()
 	if err != nil {
 		t.Fatalf("Failed to generate key: %v", err)
 	}
 
-	result, err := PublicKeyToString(&privateKey.PublicKey)
+	result, err := PublicKeyToString(privateKey.PublicKey())
 	if err != nil {
 		t.Errorf("PublicKeyToString should not error on valid key: %v", err)
 	}
 	if result == "" {
 		t.Error("PublicKeyToString should return non-empty string")
 	}
-}
 
-// TestChainElliptic tests ChainElliptic returns valid curve
-func TestChainElliptic(t *testing.T) {
-	curve := ChainElliptic()
-	if curve == nil {
-		t.Fatal("ChainElliptic should not return nil")
-	}
-	if curve != elliptic.P256() {
-		t.Error("ChainElliptic should return P256")
+	if _, err := PublicKeyToString(nil); err == nil {
+		t.Error("PublicKeyToString should error on nil key")
 	}
 }
 
-// TestSignatureLength tests SignatureLength constant
+// TestChainParameters tests ChainParameters returns the ML-DSA-44 parameter set
+func TestChainParameters(t *testing.T) {
+	params := ChainParameters()
+	if params != mldsa.MLDSA44() {
+		t.Error("ChainParameters should return MLDSA44")
+	}
+}
+
+// TestSignatureLength tests SignatureLength
 func TestSignatureLength(t *testing.T) {
-	if SignatureLength != 65 {
-		t.Errorf("SignatureLength = %d, want 65", SignatureLength)
+	if SignatureLength != mldsa.MLDSA44().SignatureSize() {
+		t.Errorf("SignatureLength = %d, want %d", SignatureLength, mldsa.MLDSA44().SignatureSize())
 	}
 }
 
 // TestEncodePublicKeyToString tests EncodePublicKeyToString
 func TestEncodePublicKeyToString(t *testing.T) {
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := GenerateKey()
 	if err != nil {
 		t.Fatalf("Failed to generate key: %v", err)
 	}
 
-	result := EncodePublicKeyToString(&privateKey.PublicKey)
+	result := EncodePublicKeyToString(privateKey.PublicKey())
 	if result == "" {
 		t.Fatal("EncodePublicKeyToString should return non-empty string")
 	}
@@ -466,12 +453,12 @@ func TestEncodePublicKeyToString(t *testing.T) {
 
 // TestPublicKeyRoundTrip tests PublicKeyFromString and PublicKeyToString round-trip
 func TestPublicKeyRoundTrip(t *testing.T) {
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := GenerateKey()
 	if err != nil {
 		t.Fatalf("Failed to generate key: %v", err)
 	}
 
-	encoded, err := PublicKeyToString(&privateKey.PublicKey)
+	encoded, err := PublicKeyToString(privateKey.PublicKey())
 	if err != nil {
 		t.Fatalf("PublicKeyToString failed: %v", err)
 	}
@@ -481,14 +468,14 @@ func TestPublicKeyRoundTrip(t *testing.T) {
 		t.Fatalf("PublicKeyFromString failed: %v", err)
 	}
 
-	if !privateKey.PublicKey.Equal(decoded) {
+	if !privateKey.PublicKey().Equal(decoded) {
 		t.Fatal("Round-trip public key should match original")
 	}
 }
 
 // TestDecodeBytesToPrivateKey tests DecodeBytesToPrivateKey
 func TestDecodeBytesToPrivateKey(t *testing.T) {
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := GenerateKey()
 	if err != nil {
 		t.Fatalf("Failed to generate key: %v", err)
 	}
@@ -506,15 +493,13 @@ func TestDecodeBytesToPrivateKey(t *testing.T) {
 	}
 
 	// Test with invalid data
-	_, err = DecodeBytesToPrivateKey([]byte("invalid pem"))
-	if err == nil {
+	if _, err = DecodeBytesToPrivateKey([]byte("invalid pem")); err == nil {
 		t.Error("DecodeBytesToPrivateKey should error on invalid PEM")
 	}
 
 	// Test with wrong block type
 	wrongBlock := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: []byte("invalid")})
-	_, err = DecodeBytesToPrivateKey(wrongBlock)
-	if err == nil {
+	if _, err = DecodeBytesToPrivateKey(wrongBlock); err == nil {
 		t.Error("DecodeBytesToPrivateKey should error on wrong block type")
 	}
 }
@@ -546,14 +531,13 @@ func TestNewWalletMnemonicAndPrivateKeyFromMnemonic(t *testing.T) {
 	if !key1.Equal(key2) {
 		t.Fatal("PrivateKeyFromMnemonic should be deterministic")
 	}
-	addr1 := PubkeyToAddress(&key1.PublicKey)
-	addr2 := PubkeyToAddress(&key2.PublicKey)
+	addr1 := PubkeyToAddress(key1.PublicKey())
+	addr2 := PubkeyToAddress(key2.PublicKey())
 	if addr1 != addr2 {
 		t.Fatalf("address mismatch: %s vs %s", addr1.Hex(), addr2.Hex())
 	}
 
-	_, err = PrivateKeyFromMnemonic("not a valid mnemonic phrase at all", pass)
-	if err != ErrInvalidMnemonic {
+	if _, err = PrivateKeyFromMnemonic("not a valid mnemonic phrase at all", pass); err != ErrInvalidMnemonic {
 		t.Fatalf("expected ErrInvalidMnemonic, got %v", err)
 	}
 }
@@ -585,7 +569,7 @@ func TestGenerateMasterKey(t *testing.T) {
 
 // TestXorRXorRoundTrip tests Xor and RXor round-trip
 func TestXorRXorRoundTrip(t *testing.T) {
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := GenerateKey()
 	if err != nil {
 		t.Fatalf("Failed to generate key: %v", err)
 	}
@@ -614,7 +598,7 @@ func TestXorRXorRoundTrip(t *testing.T) {
 		t.Fatal("RXor should return non-empty data")
 	}
 
-	// Restored should be valid PEM-encoded private key
+	// Restored should be a valid PEM-encoded private key
 	decoded, err := DecodeBytesToPrivateKey(restored)
 	if err != nil {
 		t.Fatalf("Decoded restored key failed: %v", err)
@@ -626,13 +610,13 @@ func TestXorRXorRoundTrip(t *testing.T) {
 
 // TestPubkeyToAddressDeterministic tests that same key gives same address
 func TestPubkeyToAddressDeterministic(t *testing.T) {
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := GenerateKey()
 	if err != nil {
 		t.Fatalf("Failed to generate key: %v", err)
 	}
 
-	addr1 := PubkeyToAddress(&privateKey.PublicKey)
-	addr2 := PubkeyToAddress(&privateKey.PublicKey)
+	addr1 := PubkeyToAddress(privateKey.PublicKey())
+	addr2 := PubkeyToAddress(privateKey.PublicKey())
 	if addr1 != addr2 {
 		t.Errorf("PubkeyToAddress should be deterministic: %s != %s", addr1.Hex(), addr2.Hex())
 	}
@@ -640,28 +624,15 @@ func TestPubkeyToAddressDeterministic(t *testing.T) {
 
 // TestPrivKeyToAddressMatchesPubkey tests PrivKeyToAddress matches PubkeyToAddress
 func TestPrivKeyToAddressMatchesPubkey(t *testing.T) {
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := GenerateKey()
 	if err != nil {
 		t.Fatalf("Failed to generate key: %v", err)
 	}
 
-	addrPub := PubkeyToAddress(&privateKey.PublicKey)
-	addrPriv := PrivKeyToAddress(*privateKey)
+	addrPub := PubkeyToAddress(privateKey.PublicKey())
+	addrPriv := PrivKeyToAddress(privateKey)
 	if addrPub != addrPriv {
 		t.Errorf("PrivKeyToAddress should match PubkeyToAddress: %s != %s", addrPub.Hex(), addrPriv.Hex())
-	}
-}
-
-// TestFromECDSAPubWithNilX tests FromECDSAPub with key having nil X
-func TestFromECDSAPubWithNilX(t *testing.T) {
-	pub := &ecdsa.PublicKey{
-		Curve: elliptic.P256(),
-		X:     nil,
-		Y:     new(big.Int).SetInt64(1),
-	}
-	result := FromECDSAPub(pub)
-	if result != nil {
-		t.Error("FromECDSAPub with nil X should return nil")
 	}
 }
 
@@ -693,7 +664,7 @@ func TestINRISeqHashDeterministic(t *testing.T) {
 
 // TestEncodeKeysRoundTrip tests EncodeKeys produces decodable output
 func TestEncodeKeysRoundTrip(t *testing.T) {
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := GenerateKey()
 	if err != nil {
 		t.Fatalf("Failed to generate key: %v", err)
 	}
@@ -715,13 +686,12 @@ func TestEncodeKeysRoundTrip(t *testing.T) {
 		t.Fatal("Decoded private key should match")
 	}
 
-	// Decode public key via EncodePublicKeyToByte + DecodeByteToPublicKey (same path as EncodeKeys uses)
-	pubBytes := EncodePublicKeyToByte(&privateKey.PublicKey)
-	decodedPub, err := DecodeByteToPublicKey(pubBytes)
+	// Decode public key via DecodeByteToPublicKey
+	decodedPub, err := DecodeByteToPublicKey([]byte(pubStr))
 	if err != nil {
 		t.Fatalf("DecodeByteToPublicKey failed: %v", err)
 	}
-	if !privateKey.PublicKey.Equal(decodedPub) {
+	if !privateKey.PublicKey().Equal(decodedPub) {
 		t.Fatal("Decoded public key should match")
 	}
 }
@@ -738,5 +708,11 @@ func TestKeyDecodersRejectMalformedPEMBlocks(t *testing.T) {
 	badPublic := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: []byte("not DER")})
 	if _, err := DecodeByteToPublicKey(badPublic); err == nil {
 		t.Fatal("DecodeByteToPublicKey accepted malformed public-key DER")
+	}
+
+	// A valid PEM carrying a non-ML-DSA key must be rejected too
+	ecKey := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte{0x30, 0x00}})
+	if _, err := DecodeBytesToPrivateKey(ecKey); err == nil {
+		t.Fatal("DecodeBytesToPrivateKey accepted a non-ML-DSA key")
 	}
 }

@@ -1,8 +1,7 @@
 package types
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"math/big"
 
 	"github.com/cerera/core/common"
@@ -45,24 +44,23 @@ func CreateValidatePacket(pk []byte) PacketData {
 	return packetData
 }
 
-func CreateVavilovNamedPacketWithAddr(pk *ecdsa.PublicKey, method string) PacketData {
+func CreateVavilovNamedPacketWithAddr(pk *mldsa.PublicKey, method string) PacketData {
 	packetData := &VavilovPacketData{}
 	packetData.method = method
 	packetData.addr = crypto.PubkeyToAddress(pk)
 	packetData.status = 0xf
 
-	packetData.pk = elliptic.Marshal(pk.Curve, pk.X, pk.Y)
+	packetData.pk = pk.Bytes()
 	return packetData
 }
 
-func CreateVavilovAccountPacket(pk ecdsa.PublicKey) PacketData {
+func CreateVavilovAccountPacket(pk *mldsa.PublicKey) PacketData {
 	packetData := &VavilovPacketData{}
 	packetData.method = "vavilov.account.status"
 	packetData.status = 0x1
 	packetData.Topic = "ACCOUNT STATUS"
-	addr := crypto.PubkeyToAddress(&pk)
-	dpKey := elliptic.Marshal(pk.Curve, pk.X, pk.Y)
-	packetData.SetData(dpKey, addr)
+	addr := crypto.PubkeyToAddress(pk)
+	packetData.SetData(pk.Bytes(), addr)
 	return packetData
 }
 

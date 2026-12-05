@@ -20,7 +20,7 @@ func createTestConfig() *config.Config {
 			PATH: "EMPTY",
 		},
 		NetCfg: config.NetworkConfig{
-			ADDR: types.PubkeyToAddress(&privateKey.PublicKey),
+			ADDR: types.PubkeyToAddress(privateKey.PublicKey()),
 			PRIV: types.EncodePrivateKeyToToString(privateKey),
 		},
 		IN_MEM: true,
@@ -29,7 +29,7 @@ func createTestConfig() *config.Config {
 
 func createTestStateAccount(balance float64) *account.StateAccount {
 	privateKey, _ := types.GenerateAccount()
-	address := types.PubkeyToAddress(&privateKey.PublicKey)
+	address := types.PubkeyToAddress(privateKey.PublicKey())
 	acc := account.NewStateAccount(address, balance, common.Hash{})
 	return acc
 }

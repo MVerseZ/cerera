@@ -67,7 +67,7 @@ func main() {
 		os.Exit(1)
 	}()
 
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 8*time.Second)
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
 
 	shutdownDone := make(chan error, 1)

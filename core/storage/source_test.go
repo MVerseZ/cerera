@@ -37,7 +37,7 @@ func openDiskTestVault(t *testing.T, vaultPath string) *D5Vault {
 		Vault: config.VaultConfig{PATH: vaultPath},
 		IN_MEM: false,
 		NetCfg: config.NetworkConfig{
-			ADDR: types.PubkeyToAddress(&privateKey.PublicKey),
+			ADDR: types.PubkeyToAddress(privateKey.PublicKey()),
 		},
 	}
 	vaultIface, err := NewD5Vault(context.Background(), cfg)
@@ -49,7 +49,7 @@ func openDiskTestVault(t *testing.T, vaultPath string) *D5Vault {
 
 func createTestStateAccountForSource(balance float64) *account.StateAccount {
 	privateKey, _ := types.GenerateAccount()
-	pubkey := &privateKey.PublicKey
+	pubkey := privateKey.PublicKey()
 	address := types.PubkeyToAddress(pubkey)
 
 	testStateAccount := &account.StateAccount{

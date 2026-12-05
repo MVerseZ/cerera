@@ -1,8 +1,6 @@
 package types
 
 import (
-	"crypto/ecdsa"
-	"crypto/rand"
 	"math/big"
 	"reflect"
 	"runtime"
@@ -11,7 +9,6 @@ import (
 
 	"github.com/cerera/core/common"
 	"github.com/cerera/core/crypto"
-	"golang.org/x/crypto/blake2b"
 )
 
 func TestSigningTx(t *testing.T) {
@@ -20,7 +17,7 @@ func TestSigningTx(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	addr := PubkeyToAddress(&accPrivKey.PublicKey)
+	addr := PubkeyToAddress(accPrivKey.PublicKey())
 
 	dna := make([]byte, 0, 16)
 	dna = append(dna, 0xf, 0xa, 0x42)
@@ -128,7 +125,7 @@ func TestGetSender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := PubkeyToAddress(&accPrivKey.PublicKey)
+	addr := PubkeyToAddress(accPrivKey.PublicKey())
 
 	dna := make([]byte, 0, 16)
 	dna = append(dna, 0xf, 0xa, 0x42)
@@ -168,7 +165,7 @@ func TestSizeSigning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := PubkeyToAddress(&accPrivKey.PublicKey)
+	addr := PubkeyToAddress(accPrivKey.PublicKey())
 
 	dna := make([]byte, 0, 16)
 	dna = append(dna, 0xf, 0xa, 0x42)
@@ -249,14 +246,12 @@ func TestSizeSigning(t *testing.T) {
 	}
 }
 
-func TestDecodeSignatureTooShort(t *testing.T) {
-	// Слишком короткая подпись должна давать нулевые значения
+func TestDecodeSignaturePayloadTooShort(t *testing.T) {
+	// Слишком короткий блоб подписи должен отклоняться
 	sig := []byte{0x01, 0x02, 0x03}
-	r, s, v := decodeSignature(sig)
-
-	if r.Sign() != 0 || s.Sign() != 0 || v.Sign() != 0 {
-		t.Fatalf("expected zero values for r,s,v on short signature, got r=%d s=%d v=%d",
-			r, s, v)
+	_, _, err := decodeSignaturePayload(sig)
+	if err == nil {
+		t.Fatal("expected error for short signature payload")
 	}
 }
 
@@ -277,32 +272,44 @@ func TestSenderOnUnsignedTxReturnsError(t *testing.T) {
 	}
 }
 
-func TestRecoverPlain(t *testing.T) {
-	privKey, err := ecdsa.GenerateKey(crypto.ChainElliptic(), rand.Reader)
+func TestSignatureRoundTripFromTxFields(t *testing.T) {
+	privKey, err := GenerateAccount()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	msg := []byte("test message")
-	sig, err := Sign(msg, privKey)
+	tx := NewTransaction(1,
+		HexToAddress("0x1234567890abcdef1234567890abcdef12345678"),
+		big.NewInt(100), 10, big.NewInt(1), []byte("test message"))
+
+	signer := NewSimpleSigner(big.NewInt(1))
+	signed, err := SignTx(tx, signer, privKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	r, s, v := decodeSignature(sig)
-	digest := blake2b.Sum256(msg)
-	addr, err := recoverPlain(digest[:], r, s, v)
+	// Подпись и публичный ключ извлекаются из R,S,V полей
+	r, s, v := signed.RawSignatureValues()
+	sig, pubKey, err := signatureValuesFromFields(r, s, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sig) != crypto.SignatureLength {
+		t.Fatalf("signature should be %d bytes, got %d", crypto.SignatureLength, len(sig))
+	}
+
+	addr, err := verifyAndRecoverAddress(signer.Hash(signed).Bytes(), sig, pubKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	expectedAddr := PubkeyToAddress(&privKey.PublicKey)
+	expectedAddr := PubkeyToAddress(privKey.PublicKey())
 	if addr != expectedAddr {
 		t.Errorf("address mismatch: got %s, expected %s",
 			addr.Hex(), expectedAddr.Hex())
 	}
 
-	t.Logf("✅ Recovery test passed: %s", addr.Hex())
+	t.Logf("signature verify test passed: %s", addr.Hex())
 }
 
 // Бенчмарк для проверки производительности
@@ -364,13 +371,13 @@ func TestSimpleSignerSignTransactionAndVerifySignature(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !VerifySignature(&key.PublicKey, message, signature) {
+	if !VerifySignature(key.PublicKey(), message, signature) {
 		t.Fatal("VerifySignature rejected a valid signature")
 	}
-	if VerifySignature(&key.PublicKey, []byte("different message"), signature) {
+	if VerifySignature(key.PublicKey(), []byte("different message"), signature) {
 		t.Fatal("VerifySignature accepted a signature for another message")
 	}
-	if VerifySignature(&key.PublicKey, message, signature[:len(signature)-1]) {
+	if VerifySignature(key.PublicKey(), message, signature[:len(signature)-1]) {
 		t.Fatal("VerifySignature accepted a truncated signature")
 	}
 

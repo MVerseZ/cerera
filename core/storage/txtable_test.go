@@ -13,7 +13,7 @@ func testTx(t *testing.T) *types.GTransaction {
 	if err != nil {
 		t.Fatalf("GenerateAccount: %v", err)
 	}
-	from := types.PubkeyToAddress(&privateKey.PublicKey)
+	from := types.PubkeyToAddress(privateKey.PublicKey())
 	to := from
 	tx, err := types.CreateUnbroadcastTransaction(1, to, 1.0, 21000, common.FloatToBigInt(1), "test")
 	if err != nil {

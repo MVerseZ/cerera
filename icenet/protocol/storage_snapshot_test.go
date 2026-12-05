@@ -11,7 +11,7 @@ import (
 
 func TestStorageSnapshotWireRoundtrip(t *testing.T) {
 	priv, _ := types.GenerateAccount()
-	addr := types.PubkeyToAddress(&priv.PublicKey)
+	addr := types.PubkeyToAddress(priv.PublicKey())
 
 	codeBlob, err := storage.EncodeContractCodeBlob(addr, []byte{0x01, 0x02})
 	if err != nil {
