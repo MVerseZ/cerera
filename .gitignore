@@ -38,3 +38,5 @@ vault/
 Keys
 
 *.log
+
+*create_accounts.py
