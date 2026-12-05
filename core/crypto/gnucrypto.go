@@ -1,8 +1,7 @@
 package crypto
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/hex"
@@ -22,25 +21,25 @@ import (
 var (
 	ErrInvalidMsgLen       = errors.New("invalid message length, need 32 bytes")
 	ErrInvalidSignatureLen = errors.New("invalid signature length")
-	ErrInvalidRecoveryID   = errors.New("invalid signature recovery id")
 	ErrInvalidKey          = errors.New("invalid private key")
 	ErrInvalidPubkey       = errors.New("invalid public key")
 	ErrSignFailed          = errors.New("signing failed")
-	ErrRecoverFailed       = errors.New("recovery failed")
+	ErrVerifyFailed        = errors.New("signature verification failed")
 	ErrInvalidMnemonic     = errors.New("invalid mnemonic phrase")
 )
 
-// accountKDFDomain tags BIP39 seed material when deriving Cerera P-256 account keys.
-const accountKDFDomain = "cerera-account-v1"
+// accountKDFDomain tags BIP39 seed material when deriving Cerera ML-DSA account keys.
+const accountKDFDomain = "cerera-account-pq-v1"
 
-const SignatureLength = 64 + 1
+// chainParameters is the ML-DSA parameter set (FIPS 204) used for account keys.
+var chainParameters = mldsa.MLDSA44()
 
-var (
-	chainElliptic = elliptic.P256()
-)
+// SignatureLength is the byte length of an ML-DSA-44 signature.
+var SignatureLength = chainParameters.SignatureSize()
 
-// ChainElliptic returns the curve used for ECDSA (exported for types package)
-func ChainElliptic() elliptic.Curve { return chainElliptic }
+// ChainParameters returns the ML-DSA parameter set used for account keys
+// (exported for the types package).
+func ChainParameters() mldsa.Parameters { return chainParameters }
 
 // as keccak
 type INRI interface {
@@ -71,28 +70,38 @@ func INRISeqHash(data ...[]byte) (h common.Hash) {
 	return common.BytesToHash(d.Sum(h[:]))
 }
 
-func FromECDSAPub(pub *ecdsa.PublicKey) []byte {
-	if pub == nil || pub.X == nil || pub.Y == nil {
+// FromMLDSAPub returns the FIPS 204 encoding of the public key.
+func FromMLDSAPub(pub *mldsa.PublicKey) []byte {
+	if pub == nil {
 		return nil
 	}
-	// return append(pub.X.Bytes(), pub.Y.Bytes()...)
-	return elliptic.Marshal(chainElliptic, pub.X, pub.Y)
+	return pub.Bytes()
 }
 
-func PubkeyToAddress(pubKey *ecdsa.PublicKey) address.Address {
-	// pubBytes := FromECDSAPub(p)
-	// // Skip the format byte (0x04) and take the last 32 bytes of the hash
-	// return address.BytesToAddress(INRISeq(pubBytes[1:])[32:])
-	pubBytes := elliptic.Marshal(pubKey.Curve, pubKey.X, pubKey.Y)
-	hash := blake2b.Sum256(pubBytes)
+func PubkeyToAddress(pubKey *mldsa.PublicKey) address.Address {
+	hash := blake2b.Sum256(pubKey.Bytes())
 	return address.BytesToAddress(hash[12:32])
 }
 
-func PrivKeyToAddress(p ecdsa.PrivateKey) address.Address {
-	// pubBytes := FromECDSAPub(&p.PublicKey)
-	// Skip the format byte (0x04) and take the last 32 bytes of the hash
-	// return address.BytesToAddress(INRISeq(pubBytes[1:])[32:])
-	return PubkeyToAddress(&p.PublicKey)
+func PrivKeyToAddress(p *mldsa.PrivateKey) address.Address {
+	return PubkeyToAddress(p.PublicKey())
+}
+
+// Sign signs msg with the ML-DSA private key and returns the signature.
+// ML-DSA signs the message directly; callers that need a fixed-size digest
+// should hash it beforehand.
+func Sign(msg []byte, privKey *mldsa.PrivateKey) ([]byte, error) {
+	sig, err := privKey.Sign(rand.Reader, msg, &mldsa.Options{})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrSignFailed, err)
+	}
+	return sig, nil
+}
+
+// VerifySignature reports whether sig is a valid ML-DSA signature of msg
+// under pubKey.
+func VerifySignature(pubKey *mldsa.PublicKey, msg, sig []byte) bool {
+	return mldsa.Verify(pubKey, msg, sig, &mldsa.Options{}) == nil
 }
 
 // Base58Encode encodes a byte slice to a base58 string
@@ -123,157 +132,142 @@ func Base58Encode(input []byte) string {
 	return output
 }
 
-func GenerateKey() (*ecdsa.PrivateKey, error) {
-	return ecdsa.GenerateKey(chainElliptic, rand.Reader)
+// GenerateKey generates a new ML-DSA account key.
+func GenerateKey() (*mldsa.PrivateKey, error) {
+	return mldsa.GenerateKey(chainParameters)
 }
 
-// unused
 func checkSignature(sig []byte) error {
-	if len(sig) != 65 {
+	if len(sig) != SignatureLength {
 		return ErrInvalidSignatureLen
-	}
-	if sig[64] >= 4 {
-		return ErrInvalidRecoveryID
 	}
 	return nil
 }
 
-func PublicKeyFromString(s string) (*ecdsa.PublicKey, error) {
+// PublicKeyFromString parses a hex-encoded ML-DSA public key.
+func PublicKeyFromString(s string) (*mldsa.PublicKey, error) {
 	decoded, err := hex.DecodeString(s)
 	if err != nil {
 		return nil, err
 	}
 
-	curve := chainElliptic // use the same curve as in publicKeyToString
-	x, y := elliptic.Unmarshal(curve, decoded)
-	if x == nil || y == nil {
-		return nil, fmt.Errorf("invalid encoding")
-	}
-	publicKey := &ecdsa.PublicKey{
-		Curve: curve,
-		X:     x,
-		Y:     y,
+	publicKey, err := mldsa.NewPublicKey(chainParameters, decoded)
+	if err != nil {
+		return nil, fmt.Errorf("invalid encoding: %w", err)
 	}
 	return publicKey, nil
 }
 
-func EncodePublicKeyToString(publicKey *ecdsa.PublicKey) string {
-	curve := chainElliptic
-	x := publicKey.X
-	y := publicKey.Y
-	encoded := elliptic.Marshal(curve, x, y)
-	return hex.EncodeToString(encoded)
+// EncodePublicKeyToString returns the hex-encoded ML-DSA public key.
+func EncodePublicKeyToString(publicKey *mldsa.PublicKey) string {
+	return hex.EncodeToString(publicKey.Bytes())
 }
 
-func PublicKeyToString(publicKey *ecdsa.PublicKey) (string, error) {
-	curve := chainElliptic
-	if curve == nil {
-		return "", fmt.Errorf("public key curve is nil")
+func PublicKeyToString(publicKey *mldsa.PublicKey) (string, error) {
+	if publicKey == nil {
+		return "", ErrInvalidPubkey
 	}
-	x := publicKey.X
-	y := publicKey.Y
-	encoded := elliptic.Marshal(curve, x, y)
-	return hex.EncodeToString(encoded), nil
+	return hex.EncodeToString(publicKey.Bytes()), nil
 }
 
-func GenerateAccount() (*ecdsa.PrivateKey, error) {
-	pk, err := ecdsa.GenerateKey(chainElliptic, rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	return pk, nil
+// GenerateAccount generates a new ML-DSA account key.
+func GenerateAccount() (*mldsa.PrivateKey, error) {
+	return mldsa.GenerateKey(chainParameters)
 }
 
-func EncodeKeys(privateKey *ecdsa.PrivateKey) (string, string) {
-	x509Encoded, _ := x509.MarshalECPrivateKey(privateKey)
-	pemEncoded := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: x509Encoded})
+func EncodeKeys(privateKey *mldsa.PrivateKey) (string, string) {
+	pkcs8Encoded, _ := x509.MarshalPKCS8PrivateKey(privateKey)
+	pemEncoded := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8Encoded})
 
-	x509EncodedPub, _ := x509.MarshalPKIXPublicKey(privateKey.PublicKey)
-	pemEncodedPub := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: x509EncodedPub})
+	pkixEncodedPub, _ := x509.MarshalPKIXPublicKey(privateKey.PublicKey())
+	pemEncodedPub := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pkixEncodedPub})
 
 	return string(pemEncoded), string(pemEncodedPub)
 }
 
-func EncodePrivateKeyToToString(pk *ecdsa.PrivateKey) string {
-	x509Encoded, _ := x509.MarshalECPrivateKey(pk)
-	pemEncoded := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: x509Encoded})
+func EncodePrivateKeyToToString(pk *mldsa.PrivateKey) string {
+	pkcs8Encoded, _ := x509.MarshalPKCS8PrivateKey(pk)
+	pemEncoded := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8Encoded})
 
 	return string(pemEncoded)
 }
 
-func EncodePrivateKeyToByte(pk *ecdsa.PrivateKey) []byte {
-	x509Encoded, _ := x509.MarshalECPrivateKey(pk)
-	pemEncoded := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: x509Encoded})
+func EncodePrivateKeyToByte(pk *mldsa.PrivateKey) []byte {
+	pkcs8Encoded, _ := x509.MarshalPKCS8PrivateKey(pk)
+	pemEncoded := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8Encoded})
 	return pemEncoded
 }
 
-func DecodeBytesToPrivateKey(data []byte) (*ecdsa.PrivateKey, error) {
+func DecodeBytesToPrivateKey(data []byte) (*mldsa.PrivateKey, error) {
 	block, _ := pem.Decode(data)
 	if block == nil || block.Type != "PRIVATE KEY" {
 		return nil, fmt.Errorf("failed to decode PEM block containing private key")
 	}
-	x509Encoded := block.Bytes
-	privateKey, err := x509.ParseECPrivateKey(x509Encoded)
+	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
 		return nil, err
+	}
+	privateKey, ok := key.(*mldsa.PrivateKey)
+	if !ok {
+		return nil, ErrInvalidKey
 	}
 	return privateKey, nil
 }
 
-func EncodePublicKeyToByte(pub *ecdsa.PublicKey) []byte {
-	x509Encoded, _ := x509.MarshalPKIXPublicKey(pub)
-	pemEncoded := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: x509Encoded})
+func EncodePublicKeyToByte(pub *mldsa.PublicKey) []byte {
+	pkixEncoded, _ := x509.MarshalPKIXPublicKey(pub)
+	pemEncoded := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pkixEncoded})
 	return pemEncoded
 }
 
-func DecodeByteToPublicKey(data []byte) (*ecdsa.PublicKey, error) {
+func DecodeByteToPublicKey(data []byte) (*mldsa.PublicKey, error) {
 	block, _ := pem.Decode(data)
 	if block == nil || block.Type != "PUBLIC KEY" {
 		return nil, fmt.Errorf("failed to decode PEM block containing public key")
 	}
-	x509Encoded := block.Bytes
-	pub, err := x509.ParsePKIXPublicKey(x509Encoded)
+	key, err := x509.ParsePKIXPublicKey(block.Bytes)
 	if err != nil {
 		return nil, err
 	}
-	ecdsaPub, ok := pub.(*ecdsa.PublicKey)
+	mldsaPub, ok := key.(*mldsa.PublicKey)
 	if !ok {
-		return nil, fmt.Errorf("not an ECDSA public key")
+		return nil, fmt.Errorf("not an ML-DSA public key")
 	}
-	return ecdsaPub, nil
+	return mldsaPub, nil
 }
 
-func DecodePrivKey(pemEncoded string) (*ecdsa.PrivateKey, error) {
+func DecodePrivKey(pemEncoded string) (*mldsa.PrivateKey, error) {
 	block, _ := pem.Decode([]byte(pemEncoded))
 	if block == nil {
 		return nil, errors.New("cannot decode pem")
 	}
-	x509Encoded := block.Bytes
-	privateKey, err := x509.ParseECPrivateKey(x509Encoded)
+	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
 		return nil, err
+	}
+	privateKey, ok := key.(*mldsa.PrivateKey)
+	if !ok {
+		return nil, ErrInvalidKey
 	}
 
 	return privateKey, nil
 }
 
-func DecodePrivateAndPublicKey(pemEncoded string, pemEncodedPub string) (*ecdsa.PrivateKey, *ecdsa.PublicKey, error) {
-	block, _ := pem.Decode([]byte(pemEncoded))
-	if block == nil {
-		return nil, nil, errors.New("cannot decode pem")
+func DecodePrivateAndPublicKey(pemEncoded string, pemEncodedPub string) (*mldsa.PrivateKey, *mldsa.PublicKey, error) {
+	privateKey, err := DecodePrivKey(pemEncoded)
+	if err != nil {
+		return nil, nil, err
 	}
-	x509Encoded := block.Bytes
-	privateKey, _ := x509.ParseECPrivateKey(x509Encoded)
 
-	blockPub, _ := pem.Decode([]byte(pemEncodedPub))
-	x509EncodedPub := blockPub.Bytes
-	genericPublicKey, _ := x509.ParsePKIXPublicKey(x509EncodedPub)
-	publicKey := genericPublicKey.(*ecdsa.PublicKey)
+	publicKey, err := DecodeByteToPublicKey([]byte(pemEncodedPub))
+	if err != nil {
+		return nil, nil, err
+	}
 
 	return privateKey, publicKey, nil
 }
 
-func Xor(privateKey *ecdsa.PrivateKey, masterKey *bip32.Key) []byte {
+func Xor(privateKey *mldsa.PrivateKey, masterKey *bip32.Key) []byte {
 	privateKeyBytes := EncodePrivateKeyToByte(privateKey)
 	masterKeyBytes, _ := masterKey.Serialize()
 	xorLen := len(privateKeyBytes)
@@ -331,44 +325,29 @@ func NewWalletMnemonic() (string, error) {
 }
 
 // PrivateKeyFromMnemonic derives the Cerera account signing key from a BIP39 phrase and passphrase.
-func PrivateKeyFromMnemonic(mnemonic, passphrase string) (*ecdsa.PrivateKey, error) {
+// The BIP39 seed is stretched with BLAKE2b-512 over a domain tag and the first
+// 32 bytes become the ML-DSA key seed, making derivation deterministic.
+func PrivateKeyFromMnemonic(mnemonic, passphrase string) (*mldsa.PrivateKey, error) {
 	if !bip39.IsMnemonicValid(mnemonic) {
 		return nil, ErrInvalidMnemonic
 	}
 	seed := bip39.NewSeed(mnemonic, passphrase)
-	curve := chainElliptic
-	n := curve.Params().N
 
-	for counter := 0; counter < 256; counter++ {
-		h, err := blake2b.New512(nil)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create kdf: %w", err)
-		}
-		if _, err = h.Write([]byte(accountKDFDomain)); err != nil {
-			return nil, err
-		}
-		if _, err = h.Write(seed); err != nil {
-			return nil, err
-		}
-		var ctr [4]byte
-		ctr[0] = byte(counter >> 24)
-		ctr[1] = byte(counter >> 16)
-		ctr[2] = byte(counter >> 8)
-		ctr[3] = byte(counter)
-		if _, err = h.Write(ctr[:]); err != nil {
-			return nil, err
-		}
-		digest := h.Sum(nil)
-		d := new(big.Int).SetBytes(digest[:32])
-		if d.Sign() == 0 || d.Cmp(n) >= 0 {
-			continue
-		}
-		priv := &ecdsa.PrivateKey{
-			PublicKey: ecdsa.PublicKey{Curve: curve},
-			D:         d,
-		}
-		priv.PublicKey.X, priv.PublicKey.Y = curve.ScalarBaseMult(d.Bytes())
-		return priv, nil
+	h, err := blake2b.New512(nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create kdf: %w", err)
 	}
-	return nil, fmt.Errorf("failed to derive account key from mnemonic seed")
+	if _, err = h.Write([]byte(accountKDFDomain)); err != nil {
+		return nil, err
+	}
+	if _, err = h.Write(seed); err != nil {
+		return nil, err
+	}
+	digest := h.Sum(nil)
+
+	priv, err := mldsa.NewPrivateKey(chainParameters, digest[:32])
+	if err != nil {
+		return nil, fmt.Errorf("failed to derive account key from mnemonic seed: %w", err)
+	}
+	return priv, nil
 }

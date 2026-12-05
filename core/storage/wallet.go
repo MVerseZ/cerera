@@ -22,7 +22,7 @@ func (v *D5Vault) Create(pass string) (string, string, string, *types.Address, e
 	if err != nil {
 		return "", "", "", nil, fmt.Errorf("%w: %s", ErrGenerateMnemonicFailed, err.Error())
 	}
-	pubkey := &privateKey.PublicKey
+	pubkey := privateKey.PublicKey()
 	address := types.PubkeyToAddress(pubkey)
 
 	if existing := v.accounts.GetAccount(address); existing != nil {
@@ -46,7 +46,7 @@ func (v *D5Vault) Create(pass string) (string, string, string, *types.Address, e
 		return "", "", "", nil, fmt.Errorf("failed to save account to vault: %w", err)
 	}
 
-	notifyAccountCreated(newAccount)
+	notifyAccountCreated(v, newAccount)
 	return crypto.EncodePrivateKeyToToString(privateKey), crypto.EncodePublicKeyToString(pubkey), mnemonic, &address, nil
 }
 
@@ -69,7 +69,7 @@ func (v *D5Vault) Restore(mnemonic string, pass string) (types.Address, string, 
 		}
 		return types.EmptyAddress(), "", fmt.Errorf("%w: %v", ErrErrorWhileRestore, err)
 	}
-	address := types.PubkeyToAddress(&privateKey.PublicKey)
+	address := types.PubkeyToAddress(privateKey.PublicKey())
 	return address, crypto.EncodePrivateKeyToToString(privateKey), nil
 }
 

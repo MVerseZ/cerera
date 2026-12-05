@@ -2,7 +2,7 @@ package crypto
 
 import (
 	"bytes"
-	"crypto/elliptic"
+	"encoding/hex"
 	"strings"
 	"testing"
 )
@@ -71,76 +71,59 @@ func FuzzBase58Encode(f *testing.F) {
 	})
 }
 
-// FuzzPublicKeyToString tests the PublicKeyToString function with fuzzing
-// Note: This fuzzer is limited to valid ECDSA keys
-func FuzzPublicKeyToString(f *testing.F) {
-	// Add seed keys
+// FuzzPublicKeyFromString tests PublicKeyFromString with arbitrary hex input.
+// Inputs that parse must round-trip back to the same bytes.
+func FuzzPublicKeyFromString(f *testing.F) {
 	key1, _ := GenerateKey()
-	pubBytes1 := FromECDSAPub(&key1.PublicKey)
-	f.Add(pubBytes1)
+	f.Add(hex.EncodeToString(key1.PublicKey().Bytes()))
 
 	key2, _ := GenerateKey()
-	pubBytes2 := FromECDSAPub(&key2.PublicKey)
-	f.Add(pubBytes2)
+	f.Add(hex.EncodeToString(key2.PublicKey().Bytes()))
 
-	f.Fuzz(func(t *testing.T, pubBytes []byte) {
-		// Only test if the bytes represent a valid public key
-		if len(pubBytes) < 65 {
-			t.Skip("Input too short for valid public key")
+	f.Add("deadbeef")
+	f.Add("")
+
+	f.Fuzz(func(t *testing.T, s string) {
+		pub, err := PublicKeyFromString(s)
+		if err != nil {
+			return // invalid encodings are expected to be rejected
 		}
-
-		x, y := elliptic.Unmarshal(chainElliptic, pubBytes)
-		if x == nil || y == nil {
-			t.Skip("Invalid elliptic curve point")
+		if !bytes.Equal(pub.Bytes(), FromMLDSAPub(pub)) {
+			t.Errorf("parsed public key should round-trip through FromMLDSAPub")
 		}
-
-		publicKey := &struct {
-			Curve interface{}
-			X     interface{}
-			Y     interface{}
-		}{
-			Curve: chainElliptic,
-			X:     x,
-			Y:     y,
-		}
-
-		// Use type assertion to get ecdsa.PublicKey
-		if pk, ok := publicKey.Curve.(interface {
-			IsOnCurve(x, y interface{}) bool
-		}); ok {
-			if !pk.IsOnCurve(publicKey.X, publicKey.Y) {
-				t.Skip("Point not on curve")
-			}
-		}
-
-		// For simplicity, we'll skip fuzzing this function
-		// as it requires complex type handling
-		t.Skip("Complex type handling, skipping")
 	})
 }
 
-// FuzzFromECDSAPub tests the FromECDSAPub function edge cases
-func FuzzFromECDSAPub(f *testing.F) {
-	key1, _ := GenerateKey()
-	f.Add(key1.D.Bytes(), key1.PublicKey.X.Bytes(), key1.PublicKey.Y.Bytes())
+// FuzzSignVerify tests that Sign/VerifySignature agree on arbitrary messages
+func FuzzSignVerify(f *testing.F) {
+	key, err := GenerateKey()
+	if err != nil {
+		f.Fatalf("Failed to generate key: %v", err)
+	}
 
-	f.Fuzz(func(t *testing.T, dBytes, xBytes, yBytes []byte) {
-		// This is a limited fuzzer since we can't easily create invalid public keys
-		// For full fuzzing, we'd need to create valid ECDSA keys
-		key, err := GenerateKey()
+	f.Add([]byte("test message"))
+	f.Add([]byte(""))
+	f.Add([]byte(strings.Repeat("x", 1024)))
+
+	f.Fuzz(func(t *testing.T, msg []byte) {
+		sig, err := Sign(msg, key)
+		if err != nil {
+			t.Fatalf("Sign failed: %v", err)
+		}
+		if len(sig) != SignatureLength {
+			t.Fatalf("signature should be %d bytes, got %d", SignatureLength, len(sig))
+		}
+		if !VerifySignature(key.PublicKey(), msg, sig) {
+			t.Errorf("VerifySignature should accept a valid signature")
+		}
+
+		// A signature must not verify under a different public key
+		other, err := GenerateKey()
 		if err != nil {
 			t.Fatalf("Failed to generate key: %v", err)
 		}
-
-		result := FromECDSAPub(&key.PublicKey)
-		if len(result) == 0 {
-			t.Errorf("FromECDSAPub should return non-empty bytes for valid key")
-		}
-
-		// Test with nil
-		resultNil := FromECDSAPub(nil)
-		if resultNil != nil {
-			t.Errorf("FromECDSAPub should return nil for nil input")
+		if VerifySignature(other.PublicKey(), msg, sig) {
+			t.Errorf("VerifySignature should reject a signature under a different key")
 		}
 	})
 }

@@ -15,7 +15,7 @@ import (
 func CreateTestStateAccount() StateAccount {
 
 	privateKey, _ := crypto.GenerateAccount()
-	pubkey := &privateKey.PublicKey
+	pubkey := privateKey.PublicKey()
 	address := crypto.PubkeyToAddress(pubkey)
 
 	newAccount := StateAccount{
@@ -31,7 +31,7 @@ func CreateTestStateAccount() StateAccount {
 func TestStateAccount_Size(t *testing.T) {
 
 	privateKey, _ := crypto.GenerateAccount()
-	pubkey := &privateKey.PublicKey
+	pubkey := privateKey.PublicKey()
 	address := crypto.PubkeyToAddress(pubkey)
 
 	newAccount := StateAccount{

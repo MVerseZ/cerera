@@ -29,7 +29,7 @@ func TestValidateMempoolTx_AllowsQueuedNonce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateAccount: %v", err)
 	}
-	sender := types.PubkeyToAddress(&key.PublicKey)
+	sender := types.PubkeyToAddress(key.PublicKey())
 	receiver := types.HexToAddress("0x2000000000000000000000000000000000000000000000000000000000000002")
 	if err := vault.DropFaucet(sender, types.FloatToBigInt(10), common.BytesToHash([]byte("faucet_queued"))); err != nil {
 		t.Fatalf("DropFaucet: %v", err)

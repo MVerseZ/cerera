@@ -1,7 +1,7 @@
 package config
 
 import (
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -277,29 +277,24 @@ func (cfg *Config) SetNodeKey(pemFilePath string) error {
 		pemFilePath = "ddddd.nodekey.pem"
 	}
 	var currentNodeAddress address.Address
-	var nodeK *ecdsa.PrivateKey
+	var nodeK *mldsa.PrivateKey
 	var ppk string
 	{ // private key of node
 		if _, err := os.Stat(pemFilePath); err == nil {
-			f, err := os.Open(pemFilePath)
+			keyBytes, err := os.ReadFile(pemFilePath)
 			if err != nil {
 				return err
 			}
-			b1 := make([]byte, 221)
-			n1, err := f.Read(b1)
-			if err != nil {
-				return err
-			}
-			ppk = string(b1[:n1])
+			ppk = string(keyBytes)
 			nodeK, err = crypto.DecodePrivKey(ppk)
 			if err != nil {
 				return err
 			}
 			ppk = crypto.EncodePrivateKeyToToString(nodeK)
-			currentNodeAddress = crypto.PubkeyToAddress(&nodeK.PublicKey)
+			currentNodeAddress = crypto.PubkeyToAddress(nodeK.PublicKey())
 		} else {
 			nodeK, _ = crypto.GenerateAccount()
-			currentNodeAddress = crypto.PubkeyToAddress(&nodeK.PublicKey)
+			currentNodeAddress = crypto.PubkeyToAddress(nodeK.PublicKey())
 			ppk = crypto.EncodePrivateKeyToToString(nodeK)
 			err := os.WriteFile(pemFilePath, []byte(ppk), 0644)
 			if err != nil {
@@ -309,7 +304,7 @@ func (cfg *Config) SetNodeKey(pemFilePath string) error {
 	}
 	cfg.NetCfg.ADDR = currentNodeAddress
 	cfg.NetCfg.PRIV = ppk
-	cfg.NetCfg.PUB = crypto.EncodePublicKeyToByte(&nodeK.PublicKey)
+	cfg.NetCfg.PUB = crypto.EncodePublicKeyToByte(nodeK.PublicKey())
 
 	cfg.WriteConfigToFile()
 	return nil

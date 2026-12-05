@@ -1,15 +1,11 @@
 package validator
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"encoding/pem"
 	"math/big"
 	"testing"
 
 	"github.com/cerera/core/common"
+	"github.com/cerera/core/crypto"
 	"github.com/cerera/core/types"
 	"github.com/cerera/pallada"
 	"github.com/stretchr/testify/assert"
@@ -613,11 +609,9 @@ func TestSignRawTransactionWithKey_ValidKey(t *testing.T) {
 	)
 
 	// Генерируем валидный PEM ключ
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	priv, err := crypto.GenerateAccount()
 	require.NoError(t, err)
-	x509Encoded, err := x509.MarshalECPrivateKey(priv)
-	require.NoError(t, err)
-	pemEncoded := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: x509Encoded})
+	pemEncoded := crypto.EncodePrivateKeyToByte(priv)
 
 	err = validator.SignRawTransactionWithKey(tx, string(pemEncoded))
 	require.NoError(t, err) // Подпись может не совпадать с signer chainId, но ключ парсится

@@ -117,7 +117,7 @@ func prepareNodeTransaction(endpoint, nodeKeyPath, dataDir, toText, amountText, 
 	if err != nil {
 		return nil, fmt.Errorf("invalid node key: %w", err)
 	}
-	from := crypto.PubkeyToAddress(&privateKey.PublicKey)
+	from := crypto.PubkeyToAddress(privateKey.PublicKey())
 	if from != cfg.NetCfg.ADDR {
 		return nil, fmt.Errorf("key address %s does not match configured node address %s", from.Hex(), cfg.NetCfg.ADDR.Hex())
 	}

@@ -32,7 +32,7 @@ func TestVaultSyncContractExportApply(t *testing.T) {
 
 	d5 := vault.(*D5Vault)
 	priv, _ := types.GenerateAccount()
-	addr := types.PubkeyToAddress(&priv.PublicKey)
+	addr := types.PubkeyToAddress(priv.PublicKey())
 	code := []byte{0x60, 0x00, 0x52, 0x60, 0x20, 0x60, 0x00, 0xf3}
 	if err := d5.StoreContractCode(addr, code); err != nil {
 		t.Fatalf("StoreContractCode failed: %v", err)
@@ -112,7 +112,7 @@ func TestVaultSyncContractExportApply(t *testing.T) {
 
 func TestEncodeDecodeContractBlobs(t *testing.T) {
 	priv, _ := types.GenerateAccount()
-	addr := types.PubkeyToAddress(&priv.PublicKey)
+	addr := types.PubkeyToAddress(priv.PublicKey())
 	code := []byte{1, 2, 3, 4}
 
 	blob, err := EncodeContractCodeBlob(addr, code)
@@ -156,7 +156,7 @@ func TestLoadContractsFromDB(t *testing.T) {
 
 	d5 := vault.(*D5Vault)
 	priv, _ := types.GenerateAccount()
-	addr := types.PubkeyToAddress(&priv.PublicKey)
+	addr := types.PubkeyToAddress(priv.PublicKey())
 	code := []byte{0xde, 0xad, 0xbe, 0xef}
 	if err := d5.StoreContractCode(addr, code); err != nil {
 		t.Fatalf("StoreContractCode failed: %v", err)

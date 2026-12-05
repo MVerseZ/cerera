@@ -2,7 +2,7 @@ package validator
 
 import (
 	"context"
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -109,7 +109,7 @@ type Validator interface {
 
 type CoreValidator struct {
 	*chain.Chain
-	signatureKey   *ecdsa.PrivateKey
+	signatureKey   *mldsa.PrivateKey
 	signer         types.Signer
 	balance        *big.Int
 	currentAddress types.Address
@@ -368,7 +368,7 @@ func (v *CoreValidator) SignRawTransactionWithKey(tx *types.GTransaction, signKe
 		return errors.New("invalid PEM block for private key")
 	}
 
-	var aKey *ecdsa.PrivateKey
+	var aKey *mldsa.PrivateKey
 	aKey, err := crypto.DecodePrivKey(signKey)
 	if err != nil {
 		vlogger.Errorw("error while decode key",
@@ -583,7 +583,7 @@ func (v *CoreValidator) Methods() map[string]service.RPCHandler {
 			if err != nil {
 				return nil, errors.New("invalid signing key")
 			}
-			from := crypto.PrivKeyToAddress(*aKey)
+			from := crypto.PrivKeyToAddress(aKey)
 			nonce := uint64(1)
 			if acc := v.vault.Get(from); acc != nil {
 				nonce = acc.Nonce

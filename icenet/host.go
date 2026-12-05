@@ -2,7 +2,8 @@ package icenet
 
 import (
 	"context"
-	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/mldsa"
 	"fmt"
 
 	"github.com/cerera/config"
@@ -15,12 +16,16 @@ import (
 	"github.com/libp2p/go-libp2p/p2p/security/noise"
 	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
 	"github.com/multiformats/go-multiaddr"
+	"golang.org/x/crypto/blake2b"
 )
+
+// libp2pIdentityDomain tags the derivation of the libp2p identity key from the node key.
+const libp2pIdentityDomain = "cerera-libp2p-identity-v1"
 
 // HostConfig contains configuration for creating a libp2p host
 type HostConfig struct {
 	Port           string
-	PrivateKey     *ecdsa.PrivateKey
+	PrivateKey     *mldsa.PrivateKey
 	BootstrapNodes []string
 	RelayNodes     []string
 	EnableRelay    bool
@@ -36,8 +41,8 @@ type CereraHost interface {
 func NewHost(ctx context.Context, cfg *config.Config, port string) (CereraHost, error) {
 	iceLogger().Infow("Creating libp2p host", "port", port)
 
-	// Convert ECDSA private key to libp2p format
-	privKey, err := convertECDSAToLibp2p(cfg)
+	// Derive the libp2p identity from the node key
+	privKey, err := convertNodeKeyToLibp2p(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert private key: %w", err)
 	}
@@ -82,8 +87,11 @@ func NewHost(ctx context.Context, cfg *config.Config, port string) (CereraHost, 
 	return h, nil
 }
 
-// convertECDSAToLibp2p converts an ECDSA private key to libp2p crypto format
-func convertECDSAToLibp2p(cfg *config.Config) (crypto.PrivKey, error) {
+// convertNodeKeyToLibp2p derives the libp2p identity from the node's ML-DSA key.
+// libp2p has no post-quantum identity support yet, so a deterministic Ed25519
+// key is derived from the ML-DSA private key seed: the peer ID stays stable
+// across restarts and is bound to the node key.
+func convertNodeKeyToLibp2p(cfg *config.Config) (crypto.PrivKey, error) {
 	// If no private key in config, generate a new one
 	if cfg.NetCfg.PRIV == "" {
 		iceLogger().Warnw("No private key in config, generating new identity")
@@ -94,11 +102,10 @@ func convertECDSAToLibp2p(cfg *config.Config) (crypto.PrivKey, error) {
 		return privKey, nil
 	}
 
-	// Decode the ECDSA private key from config
-	// The key is stored in PEM format, we need to convert it
-	ecdsaKey, err := decodeECDSAPrivateKey(cfg.NetCfg.PRIV)
+	// Decode the ML-DSA private key from config (PEM)
+	nodeKey, err := types.DecodePrivKey(cfg.NetCfg.PRIV)
 	if err != nil {
-		iceLogger().Warnw("Failed to decode ECDSA key, generating new identity", "error", err)
+		iceLogger().Warnw("Failed to decode node key, generating new identity", "error", err)
 		privKey, _, err := crypto.GenerateKeyPair(crypto.Ed25519, -1)
 		if err != nil {
 			return nil, fmt.Errorf("failed to generate key pair: %w", err)
@@ -106,23 +113,21 @@ func convertECDSAToLibp2p(cfg *config.Config) (crypto.PrivKey, error) {
 		return privKey, nil
 	}
 
-	// Convert ECDSA to libp2p format
-	privKey, _, err := crypto.ECDSAKeyPairFromKey(ecdsaKey)
+	// Derive a deterministic Ed25519 identity from the node key seed
+	h, err := blake2b.New256(nil)
 	if err != nil {
-		return nil, fmt.Errorf("failed to convert ECDSA key: %w", err)
+		return nil, fmt.Errorf("failed to create identity kdf: %w", err)
+	}
+	h.Write([]byte(libp2pIdentityDomain))
+	h.Write(nodeKey.Bytes())
+	edKey := ed25519.NewKeyFromSeed(h.Sum(nil))
+
+	privKey, err := crypto.UnmarshalEd25519PrivateKey(edKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build libp2p identity: %w", err)
 	}
 
 	return privKey, nil
-}
-
-// decodeECDSAPrivateKey decodes an ECDSA private key from PEM string
-func decodeECDSAPrivateKey(pemStr string) (*ecdsa.PrivateKey, error) {
-	// Use the existing types.DecodePrivKey function
-	key, err := types.DecodePrivKey(pemStr)
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode private key")
-	}
-	return key, nil
 }
 
 // GetHostAddresses returns all multiaddresses for the host
