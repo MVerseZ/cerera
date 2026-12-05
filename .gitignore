@@ -36,3 +36,5 @@ vault/
 *.dev
 *.pem
 Keys
+
+*.log
