@@ -4,12 +4,29 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 
 	"github.com/cerera/core/common"
 	"github.com/cerera/core/pool"
 	"github.com/cerera/core/types"
 	"github.com/cerera/internal/service"
 )
+
+// intParam coerces a JSON-RPC numeric parameter to int. Numbers decoded from
+// JSON arrive as float64, while in-process callers may pass int directly.
+func intParam(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case float64:
+		if n != math.Trunc(n) {
+			return 0, false
+		}
+		return int(n), true
+	default:
+		return 0, false
+	}
+}
 
 // PoolMethods returns JSON-RPC handlers for the transaction pool service.
 func PoolMethods(p *pool.Pool) map[string]service.RPCHandler {
@@ -60,7 +77,7 @@ func PoolMethods(p *pool.Pool) map[string]service.RPCHandler {
 			if len(params) < 1 {
 				return nil, errors.New("n required")
 			}
-			n, ok := params[0].(int)
+			n, ok := intParam(params[0])
 			if !ok {
 				return nil, errors.New("n must be int")
 			}
@@ -70,7 +87,7 @@ func PoolMethods(p *pool.Pool) map[string]service.RPCHandler {
 			if len(params) < 1 {
 				return nil, errors.New("n required")
 			}
-			n, ok := params[0].(int)
+			n, ok := intParam(params[0])
 			if !ok {
 				return nil, errors.New("n must be int")
 			}

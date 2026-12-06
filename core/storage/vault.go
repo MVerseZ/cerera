@@ -112,6 +112,9 @@ type D5Vault struct {
 	contractStorage map[types.Address]map[string]*big.Int
 	contractMu      sync.RWMutex
 
+	passVerifiers map[types.Address][]byte
+	verifierMu    sync.RWMutex
+
 	baselineSnapshot AccountSnapshot
 
 	events events.Publisher

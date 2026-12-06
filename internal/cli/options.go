@@ -76,7 +76,9 @@ func ParseOptions(args []string) (Options, error) {
 		cfg.SetInMem(*inMem)
 	}
 
-	cfg.SetNodeKey(*keyPath)
+	if err := cfg.SetNodeKey(*keyPath); err != nil {
+		return opts, fmt.Errorf("load node key: %w", err)
+	}
 	cfg.SetAutoGen(true)
 	cfg.SEC.HTTP.TLS = *tls
 

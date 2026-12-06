@@ -288,7 +288,7 @@ func (cfg *Config) SetNodeKey(pemFilePath string) error {
 			ppk = string(keyBytes)
 			nodeK, err = crypto.DecodePrivKey(ppk)
 			if err != nil {
-				return err
+				return fmt.Errorf("parse node key %s: %w", pemFilePath, err)
 			}
 			ppk = crypto.EncodePrivateKeyToToString(nodeK)
 			currentNodeAddress = crypto.PubkeyToAddress(nodeK.PublicKey())

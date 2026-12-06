@@ -26,6 +26,7 @@ var (
 	ErrUint64Range   = &decError{"hex number > 64 bits"}
 	ErrUintRange     = &decError{fmt.Sprintf("hex number > %d bits", uintBits)}
 	ErrBig256Range   = &decError{"hex number > 256 bits"}
+	ErrBigRange      = &decError{"hex number exceeds maximum size"}
 )
 
 type decError struct{ msg string }

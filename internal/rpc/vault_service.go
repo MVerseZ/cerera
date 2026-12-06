@@ -95,7 +95,7 @@ func VaultMethods(v *storage.D5Vault) map[string]service.RPCHandler {
 			if acc == nil {
 				return big.NewInt(0), nil
 			}
-			return acc.GetBalance(), nil
+			return acc.GetBalanceBI(), nil
 		},
 		"faucet": func(ctx context.Context, params []any) (any, error) {
 			if len(params) < 2 {
