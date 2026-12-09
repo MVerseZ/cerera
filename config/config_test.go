@@ -75,7 +75,7 @@ func TestOpenConfigCreateReadAndSeedEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.VERSION != "ALPHA" || cfg.VER != 1 || cfg.Chain.ChainID != 11 {
+	if cfg.VERSION != "ALPHA" || cfg.VER != 1 || cfg.Chain.ChainID != ChainIDFixed {
 		t.Fatalf("unexpected default config: %+v", cfg)
 	}
 	if len(cfg.NetCfg.SeedNodes) != 2 || cfg.NetCfg.SeedNodes[0] != "/ip4/10.0.0.8/tcp/31100" {
@@ -130,8 +130,10 @@ func TestOpenConfigDefaultSeeds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.NetCfg.SeedNodes) != 4 {
-		t.Fatalf("expected built-in seeds, got %#v", cfg.NetCfg.SeedNodes)
+	// Public testnet seeds are announced per release; the built-in default is
+	// intentionally empty and must be overridden via SEED_NODES.
+	if len(cfg.NetCfg.SeedNodes) != 0 {
+		t.Fatalf("expected no built-in seeds, got %#v", cfg.NetCfg.SeedNodes)
 	}
 }
 

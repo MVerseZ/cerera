@@ -4,7 +4,6 @@ import (
 	"crypto/mldsa"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,13 +18,16 @@ import (
 const DefaultP2pPort = int(6116)
 const DefaultRpcPort = int(1337)
 
+// ChainIDFixed is the chain ID of the public alpha testnet. It is the single
+// source of truth: config defaults, genesis and transaction signing all
+// derive from it. Changing it creates a different chain.
+const ChainIDFixed = int(133707331)
+
 const (
 	ChainFileName  = "chain.dat"
 	VaultDirName   = "vault"
 	ConfigFileName = "config.json"
 )
-
-var ChainId = big.NewInt(133707331)
 
 type ChainConfig struct {
 	ChainID int
@@ -189,14 +191,14 @@ func newDefaultConfig(seedNodes []string) *Config {
 		},
 		NetCfg: NetworkConfig{
 			PID:            "/vavilov/1.0.0",
-			BootstrapIP:    "192.168.1.6",
+			BootstrapIP:    "",
 			BootstrapPort:  "31100",
 			SeedNodes:      seedNodes,
 			BootstrapNodes: seedNodes,
 			EnableMDNS:     true,
 		},
 		Chain: ChainConfig{
-			ChainID: 11,
+			ChainID: ChainIDFixed,
 			Path:    "EMPTY",
 			Type:    "VAVILOV",
 		},
@@ -208,12 +210,8 @@ func newDefaultConfig(seedNodes []string) *Config {
 }
 
 func defaultSeedNodesFromEnv() []string {
-	defaultSeedNodes := []string{
-		"/ip4/172.20.0.11/tcp/31100",
-		"/ip4/172.25.0.11/tcp/31100",
-		"/ip4/172.25.0.12/tcp/31101",
-		"/ip4/192.168.1.6/tcp/31100",
-	}
+	// Public testnet bootstrap nodes are announced per release. Until then the
+	// default list is intentionally empty: set SEED_NODES to join a network.
 	if envSeedNodes := os.Getenv("SEED_NODES"); envSeedNodes != "" {
 		seedNodesList := []string{}
 		for _, seed := range splitAndTrim(envSeedNodes, ",") {
@@ -226,8 +224,8 @@ func defaultSeedNodesFromEnv() []string {
 			return seedNodesList
 		}
 	}
-	fmt.Printf("[CONFIG] Using default seed nodes: %v\n", defaultSeedNodes)
-	return defaultSeedNodes
+	fmt.Printf("[CONFIG] WARNING: no seed nodes configured. Set the SEED_NODES environment variable (comma-separated multiaddrs, e.g. /ip4/<host>/tcp/31100) to join a network.\n")
+	return []string{}
 }
 
 // applyFaucetParams pushes configured faucet limits into core params so the
@@ -343,11 +341,16 @@ func (cfg *Config) SetNodeKey(pemFilePath string) error {
 			nodeK, _ = crypto.GenerateAccount()
 			currentNodeAddress = crypto.PubkeyToAddress(nodeK.PublicKey())
 			ppk = crypto.EncodePrivateKeyToToString(nodeK)
-			err := os.WriteFile(pemFilePath, []byte(ppk), 0644)
+			err := os.WriteFile(pemFilePath, []byte(ppk), 0600)
 			if err != nil {
 				return err
 			}
 		}
+	}
+	// Best-effort tighten permissions on pre-existing key files too, so
+	// upgrades fix permissions on already deployed nodes.
+	if err := os.Chmod(pemFilePath, 0600); err != nil {
+		fmt.Printf("[CONFIG] warning: cannot chmod %s to 0600: %v\n", pemFilePath, err)
 	}
 	cfg.NetCfg.ADDR = currentNodeAddress
 	cfg.NetCfg.PRIV = ppk
@@ -389,7 +392,7 @@ func (cfg *Config) writeToFile(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(path, fileData, 0o644)
+	return os.WriteFile(path, fileData, 0o600)
 }
 func (cfg *Config) SetInMem(p bool) {
 	cfg.IN_MEM = p

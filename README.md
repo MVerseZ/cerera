@@ -113,14 +113,26 @@ go build ./cmd/cereractl
 | `-data-dir` | string | `""` | Data directory for `chain.dat`, `vault/`, and `config.json` (also `CERERA_DATA_DIR`) |
 | `-s` | bool | `false` | Enable HTTPS (TLS) |
 
+## Joining the Public Testnet
+
+Public alpha testnet parameters: chain ID **133707331**, P2P port **31100**.
+
+Bootstrap nodes are announced per release. To join a network, provide its seed nodes via the `SEED_NODES` environment variable (comma-separated libp2p multiaddrs):
+
+```bash
+SEED_NODES="/ip4/<seed-host>/tcp/31100" ./cerera --data-dir ./data --port 31100
+```
+
+Without seed nodes the node starts isolated and prints a warning — it will not connect to any network. `SEED_NODES` is written into `config.json` on first start.
+
 ## Configuration
 
-Cerera generates configuration automatically on startup. You can also provide a JSON config file:
+Cerera generates configuration automatically on startup. You can also provide a JSON config file. The public alpha testnet uses chain ID **133707331** — do not change it if you want to join the public network.
 
 ```json
 {
   "Chain": {
-    "ChainID": 12345,
+    "ChainID": 133707331,
     "Path": "./chain.dat"
   },
   "NetCfg": {
