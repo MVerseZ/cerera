@@ -60,7 +60,7 @@ func NewTransaction(
 		Gas:      gasLimit,
 		GasPrice: gasPrice,
 		Data:     data,
-		Time:     time.Now(),
+		Time:     time.Now().UTC(),
 	})
 }
 

@@ -403,7 +403,7 @@ func crvTxHash(t TxData) (h common.Hash) {
 	hw.Write(t.gasPrice().Bytes())
 	hw.Write(tGas)
 
-	dateBytes, _ := t.time().MarshalBinary()
+	dateBytes, _ := t.time().UTC().MarshalBinary()
 	hw.Write(dateBytes)
 	h.SetBytes(hw.Sum(nil))
 	return h
