@@ -323,3 +323,24 @@ func TestFromBytesRejectsTruncatedAndInvalidRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestFromBytesRejectsOversizedLengthPrefixes(t *testing.T) {
+	account := CreateTestStateAccount()
+	valid := account.Bytes()
+
+	// Craft a blob whose address length prefix claims more bytes than remain:
+	// type(1) + addressLen(0xffffffff) and nothing else.
+	malformed := append([]byte{0}, 0xff, 0xff, 0xff, 0xff)
+	if got := FromBytes(malformed); got != nil {
+		t.Errorf("FromBytes with oversized address length returned account, want nil")
+	}
+
+	// Corrupt the balance length prefix inside an otherwise valid blob.
+	corrupted := append([]byte(nil), valid...)
+	for i := len(corrupted) - 8; i < len(corrupted)-4; i++ {
+		corrupted[i] = 0xff
+	}
+	if got := FromBytes(corrupted); got != nil {
+		t.Errorf("FromBytes with oversized balance length returned account, want nil")
+	}
+}

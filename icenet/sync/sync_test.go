@@ -19,6 +19,7 @@ type mockForkDetector struct {
 	competing    int
 	prevMismatch int
 	orphanCalls  int
+	linked       int
 }
 
 func (m *mockForkDetector) OnCompetingBlock(_, _ *block.Block, _ peer.ID) {
@@ -34,7 +35,7 @@ func (m *mockForkDetector) ProcessOrphan(*block.Block, peer.ID) bool {
 	return true
 }
 
-func (m *mockForkDetector) OnBlockLinked(*block.Block) {}
+func (m *mockForkDetector) OnBlockLinked(*block.Block) { m.linked++ }
 
 func syncTestBlock(height int, prev common.Hash, seed string) *block.Block {
 	return &block.Block{

@@ -108,9 +108,15 @@ func EmptyAddress() Address {
 	return BytesToAddress([]byte{0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0})
 }
 
-func (a *Address) FromString(data string) Address {
-	// TODO
-	return Address{}
+// FromString parses a hex address (0x-prefixed, short or padded form).
+// It returns an error for any input that is not a valid address; the zero
+// address is only returned together with a non-nil error.
+func (a *Address) FromString(data string) (Address, error) {
+	var addr Address
+	if err := addr.UnmarshalText([]byte(data)); err != nil {
+		return Address{}, err
+	}
+	return addr, nil
 }
 
 // Hex returns an compliant hex string representation of the address.

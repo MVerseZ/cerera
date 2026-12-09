@@ -10,7 +10,9 @@ import (
 	"strings"
 
 	"github.com/cerera/core/address"
+	"github.com/cerera/core/common"
 	"github.com/cerera/core/crypto"
+	"github.com/cerera/core/params"
 	"github.com/libp2p/go-libp2p/core/protocol"
 )
 
@@ -53,9 +55,32 @@ type VaultConfig struct {
 type PoolConfig struct {
 	MaxSize int
 }
+type FaucetConfig struct {
+	// Enabled controls the cerera.account.faucet RPC method. Unset (nil)
+	// means enabled, so legacy config.json files keep the previous behavior.
+	Enabled       *bool
+	MinAmount     float64 // minimum amount per request (CER); 0 keeps the built-in default
+	MaxAmount     float64 // maximum amount per request (CER); 0 keeps the built-in default
+	CooldownHours float64 // per-address cooldown between requests, in hours; 0 keeps the built-in default
+}
+
+// IsEnabled reports whether the faucet RPC is enabled. A nil config or a nil
+// Enabled flag means enabled (default), preserving legacy configs.
+func (f *FaucetConfig) IsEnabled() bool {
+	return f == nil || f.Enabled == nil || *f.Enabled
+}
+
+func boolPtr(b bool) *bool { return &b }
 type HttpSecConfig struct {
 	TLS            bool
 	AllowedOrigins []string
+	// AuthToken, when non-empty, requires an "Authorization: Bearer <token>"
+	// header on the JSON-RPC and WebSocket endpoints. Metrics stay open for
+	// Prometheus. Empty keeps the API unauthenticated (dev default).
+	AuthToken string
+	// BindAddr limits the HTTP listener to a specific interface
+	// (e.g. "127.0.0.1" to accept only local connections). Empty binds all interfaces.
+	BindAddr string
 }
 type Sec struct {
 	HTTP HttpSecConfig
@@ -68,6 +93,7 @@ type Config struct {
 	TlsFlag bool
 	NetCfg  NetworkConfig // network config (p2p, inner address, keys)
 	POOL    PoolConfig    // pool config
+	FAUCET  FaucetConfig  // faucet RPC and limits
 	SEC     Sec
 	AUTOGEN bool   // auto generating blocks
 	VERSION string // version field
@@ -146,6 +172,12 @@ func newDefaultConfig(seedNodes []string) *Config {
 		POOL: PoolConfig{
 			MaxSize: 256 * 256,
 		},
+		FAUCET: FaucetConfig{
+			Enabled:       boolPtr(true),
+			MinAmount:     1,
+			MaxAmount:     1000,
+			CooldownHours: 1,
+		},
 		Vault: VaultConfig{
 			MEM:  false,
 			PATH: "EMPTY",
@@ -198,6 +230,19 @@ func defaultSeedNodesFromEnv() []string {
 	return defaultSeedNodes
 }
 
+// applyFaucetParams pushes configured faucet limits into core params so the
+// vault enforces them; zero values keep the built-in defaults.
+func (cfg *Config) applyFaucetParams() {
+	if cfg == nil {
+		return
+	}
+	params.SetFaucetLimits(
+		common.FloatToBigInt(cfg.FAUCET.MinAmount),
+		common.FloatToBigInt(cfg.FAUCET.MaxAmount),
+		cfg.FAUCET.CooldownHours,
+	)
+}
+
 // OpenConfig loads config.json from path or creates a new default config file.
 func OpenConfig(configPath string) (*Config, error) {
 	if configPath == "" {
@@ -205,6 +250,7 @@ func OpenConfig(configPath string) (*Config, error) {
 	}
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
 		cfg := newDefaultConfig(defaultSeedNodesFromEnv())
+		cfg.applyFaucetParams()
 		if err := cfg.writeToFile(configPath); err != nil {
 			return nil, err
 		}
@@ -219,6 +265,7 @@ func OpenConfig(configPath string) (*Config, error) {
 			cfg.DataDir = abs
 		}
 	}
+	cfg.applyFaucetParams()
 	applySeedNodesFromEnv(cfg)
 	return cfg, nil
 }
@@ -288,7 +335,7 @@ func (cfg *Config) SetNodeKey(pemFilePath string) error {
 			ppk = string(keyBytes)
 			nodeK, err = crypto.DecodePrivKey(ppk)
 			if err != nil {
-				return err
+				return fmt.Errorf("parse node key %s: %w", pemFilePath, err)
 			}
 			ppk = crypto.EncodePrivateKeyToToString(nodeK)
 			currentNodeAddress = crypto.PubkeyToAddress(nodeK.PublicKey())

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/cerera/config"
@@ -21,10 +22,10 @@ func SetUpHttp(ctx context.Context, cfg *config.Config, port int) error {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
-	mux.Handle("/ws", HandleWebSockerRequest(ctx, cfg.SEC.HTTP.AllowedOrigins))
-	mux.Handle("/", HandleRequest(ctx, cfg.SEC.HTTP.AllowedOrigins))
+	mux.Handle("/ws", HandleWebSockerRequest(ctx, cfg.SEC.HTTP))
+	mux.Handle("/", HandleRequest(ctx, cfg.SEC.HTTP))
 
-	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	listener, err := net.Listen("tcp", net.JoinHostPort(cfg.SEC.HTTP.BindAddr, strconv.Itoa(port)))
 	if err != nil {
 		return fmt.Errorf("listen for HTTP RPC on port %d: %w (stop other cerera.exe or use --http=<other port>)", port, err)
 	}

@@ -2,6 +2,7 @@ package network
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cerera/config"
 	"github.com/gorilla/websocket"
 	"github.com/cerera/internal/logger"
 	"github.com/cerera/internal/service"
@@ -36,11 +38,8 @@ type rpcError struct {
 
 func (e *rpcError) Error() string { return e.msg }
 
-func HandleRequest(ctx context.Context, allowedOrigins ...[]string) http.HandlerFunc {
-	origins := []string(nil)
-	if len(allowedOrigins) > 0 {
-		origins = allowedOrigins[0]
-	}
+func HandleRequest(ctx context.Context, sec config.HttpSecConfig) http.HandlerFunc {
+	origins := sec.AllowedOrigins
 	return func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		metricMethod, metricStatus := "unknown", "invalid_request"
@@ -58,9 +57,15 @@ func HandleRequest(ctx context.Context, allowedOrigins ...[]string) http.Handler
 				return
 			}
 			w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 			w.Header().Set("Access-Control-Max-Age", "1800")
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if !authorized(r, sec.AuthToken) {
+			metricStatus = "unauthorized"
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		if !setCORSHeaders(w, r, origins) {
@@ -159,6 +164,20 @@ func writeRPCError(w http.ResponseWriter, id json.RawMessage, code int, message 
 	_, _ = w.Write(body)
 }
 
+// authorized reports whether the request carries the configured bearer token.
+// An empty token disables authentication (dev default).
+func authorized(r *http.Request, token string) bool {
+	if token == "" {
+		return true
+	}
+	const prefix = "Bearer "
+	header := r.Header.Get("Authorization")
+	if !strings.HasPrefix(header, prefix) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(header, prefix)), []byte(token)) == 1
+}
+
 func knownMetricMethod(ctx context.Context, method string) string {
 	registry, ok := service.GetRegistryFromContext(ctx)
 	if !ok {
@@ -208,11 +227,8 @@ func isSameHostOrigin(origin, host string, secure bool) bool {
 
 var wsManager = NewWsManager()
 
-func HandleWebSockerRequest(ctx context.Context, allowedOrigins ...[]string) http.HandlerFunc {
-	origins := []string(nil)
-	if len(allowedOrigins) > 0 {
-		origins = allowedOrigins[0]
-	}
+func HandleWebSockerRequest(ctx context.Context, sec config.HttpSecConfig) http.HandlerFunc {
+	origins := sec.AllowedOrigins
 	upgrader := websocket.Upgrader{
 		ReadBufferSize:  1024,
 		WriteBufferSize: 1024,
@@ -233,6 +249,11 @@ func HandleWebSockerRequest(ctx context.Context, allowedOrigins ...[]string) htt
 		},
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !authorized(r, sec.AuthToken) {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			handlerLogger.Errorw("Failed to upgrade WebSocket connection", "err", err)

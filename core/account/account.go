@@ -160,6 +160,9 @@ func FromBytes(data []byte) *StateAccount {
 	if err := binary.Read(buf, binary.LittleEndian, &addressLen); err != nil {
 		return nil
 	}
+	if uint64(addressLen) > uint64(buf.Len()) {
+		return nil
+	}
 	addressBytes := make([]byte, addressLen)
 	if addressLen > 0 {
 		if _, err := io.ReadFull(buf, addressBytes); err != nil {
@@ -180,6 +183,9 @@ func FromBytes(data []byte) *StateAccount {
 
 	var balanceLen uint32
 	if err := binary.Read(buf, binary.LittleEndian, &balanceLen); err != nil {
+		return nil
+	}
+	if uint64(balanceLen) > uint64(buf.Len()) {
 		return nil
 	}
 	balanceBytes := make([]byte, balanceLen)

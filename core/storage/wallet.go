@@ -1,12 +1,71 @@
 package storage
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
 	"fmt"
 
 	"github.com/cerera/core/account"
 	"github.com/cerera/core/crypto"
 	"github.com/cerera/core/types"
+	"golang.org/x/crypto/blake2b"
 )
+
+// passVerifierPrefix namespaces passphrase verifier records in the vault DB.
+const passVerifierPrefix = "passv:"
+
+// passVerifierSaltLen is the salt size for passphrase verifiers.
+const passVerifierSaltLen = 16
+
+func passVerifierKey(addr types.Address) []byte {
+	return append([]byte(passVerifierPrefix), addr.Bytes()...)
+}
+
+func computePassVerifier(salt []byte, pass string) []byte {
+	h, _ := blake2b.New256(salt)
+	h.Write([]byte(pass))
+	return h.Sum(nil)
+}
+
+// storePassVerifier records a salted passphrase verifier for the account so
+// VerifyAccount can actually check credentials later.
+func (v *D5Vault) storePassVerifier(addr types.Address, pass string) {
+	salt := make([]byte, passVerifierSaltLen)
+	if _, err := rand.Read(salt); err != nil {
+		vltlogger().Errorw("Failed to generate verifier salt", "address", addr.Hex(), "err", err)
+		return
+	}
+	verifier := append(salt, computePassVerifier(salt, pass)...)
+
+	v.verifierMu.Lock()
+	if v.passVerifiers == nil {
+		v.passVerifiers = make(map[types.Address][]byte)
+	}
+	v.passVerifiers[addr] = verifier
+	v.verifierMu.Unlock()
+
+	if !v.inMem && v.db != nil {
+		if err := v.db.Put(passVerifierKey(addr), verifier); err != nil {
+			vltlogger().Errorw("Failed to persist passphrase verifier", "address", addr.Hex(), "err", err)
+		}
+	}
+}
+
+// loadPassVerifier returns the stored verifier for the account, or nil if none.
+func (v *D5Vault) loadPassVerifier(addr types.Address) []byte {
+	v.verifierMu.RLock()
+	verifier := v.passVerifiers[addr]
+	v.verifierMu.RUnlock()
+	if verifier != nil {
+		return verifier
+	}
+	if !v.inMem && v.db != nil {
+		if b, err := v.db.Get(passVerifierKey(addr)); err == nil {
+			return b
+		}
+	}
+	return nil
+}
 
 // Create generates a new account and stores it in the vault.
 func (v *D5Vault) Create(pass string) (string, string, string, *types.Address, error) {
@@ -45,6 +104,7 @@ func (v *D5Vault) Create(pass string) (string, string, string, *types.Address, e
 		vltlogger().Errorw("Failed to save account to vault", "address", address.Hex(), "err", err)
 		return "", "", "", nil, fmt.Errorf("failed to save account to vault: %w", err)
 	}
+	v.storePassVerifier(address, pass)
 
 	notifyAccountCreated(v, newAccount)
 	return crypto.EncodePrivateKeyToToString(privateKey), crypto.EncodePublicKeyToString(pubkey), mnemonic, &address, nil
@@ -70,6 +130,7 @@ func (v *D5Vault) Restore(mnemonic string, pass string) (types.Address, string, 
 		return types.EmptyAddress(), "", fmt.Errorf("%w: %v", ErrErrorWhileRestore, err)
 	}
 	address := types.PubkeyToAddress(privateKey.PublicKey())
+	v.storePassVerifier(address, pass)
 	return address, crypto.EncodePrivateKeyToToString(privateKey), nil
 }
 
@@ -78,5 +139,17 @@ func (v *D5Vault) VerifyAccount(addr types.Address, pass string) (types.Address,
 	if acc == nil {
 		return types.EmptyAddress(), ErrAccountNotFound
 	}
+	if verifier := v.loadPassVerifier(addr); verifier != nil {
+		if len(verifier) != passVerifierSaltLen+blake2b.Size256 {
+			return types.EmptyAddress(), ErrWrongCredentials
+		}
+		salt := verifier[:passVerifierSaltLen]
+		want := verifier[passVerifierSaltLen:]
+		if subtle.ConstantTimeCompare(want, computePassVerifier(salt, pass)) != 1 {
+			return types.EmptyAddress(), ErrWrongCredentials
+		}
+	}
+	// Accounts without a stored verifier (synced from peers or created by
+	// older versions) fall back to the existence check above.
 	return acc.Address, nil
 }

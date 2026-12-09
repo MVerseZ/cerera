@@ -38,7 +38,7 @@ func NewCoinBaseTransaction(nonce uint64,
 		Gas:      gasLimit,
 		GasPrice: gasPrice,
 		Data:     data,
-		Time:     time.Now(),
+		Time:     time.Now().UTC(),
 	})
 }
 
@@ -159,7 +159,7 @@ func NewFaucetTransaction(nonce uint64, to Address, amount *big.Int) *GTransacti
 		Nonce:    nonce,
 		To:       &to,
 		Value:    amount,
-		Time:     time.Now(),
+		Time:     time.Now().UTC(),
 		Gas:      1000.0,
 		GasPrice: common.FloatToBigInt(1000.0),
 	})

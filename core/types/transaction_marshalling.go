@@ -204,9 +204,9 @@ func (tx *GTransaction) unmarshalFromNewFormat(dec txJSONInput) error {
 		itx.Dna = *dec.Dna
 
 		if dec.Time != nil {
-			itx.Time = *dec.Time
+			itx.Time = dec.Time.UTC()
 		} else {
-			itx.Time = time.Now()
+			itx.Time = time.Now().UTC()
 		}
 
 		if dec.R != nil {
@@ -247,9 +247,9 @@ func (tx *GTransaction) unmarshalFromNewFormat(dec txJSONInput) error {
 		itx.Value = (*big.Int)(dec.Value)
 
 		if dec.Time != nil {
-			itx.Time = *dec.Time
+			itx.Time = dec.Time.UTC()
 		} else {
-			itx.Time = time.Now()
+			itx.Time = time.Now().UTC()
 		}
 	case CoinbaseTxType:
 		var itx CBTransaction
@@ -298,9 +298,9 @@ func (tx *GTransaction) unmarshalFromNewFormat(dec txJSONInput) error {
 		}
 
 		if dec.Time != nil {
-			itx.Time = *dec.Time
+			itx.Time = dec.Time.UTC()
 		} else {
-			itx.Time = time.Now()
+			itx.Time = time.Now().UTC()
 		}
 
 		if dec.R != nil {
@@ -396,7 +396,7 @@ func (tx *GTransaction) UnmarshalJSON(input []byte) error {
 		itx.V = (*big.Int)(dec.V)
 
 		itx.Dna = *dec.Dna
-		itx.Time = dec.Time
+		itx.Time = dec.Time.UTC()
 	case FaucetTxType:
 		var itx FaucetTransaction
 		inner = &itx
@@ -426,7 +426,7 @@ func (tx *GTransaction) UnmarshalJSON(input []byte) error {
 		}
 		itx.Value = (*big.Int)(dec.Value)
 
-		itx.Time = dec.Time
+		itx.Time = dec.Time.UTC()
 	case CoinbaseTxType:
 		var itx CBTransaction
 		inner = &itx
@@ -474,7 +474,7 @@ func (tx *GTransaction) UnmarshalJSON(input []byte) error {
 			itx.Dna = *dec.Dna
 		}
 
-		itx.Time = dec.Time
+		itx.Time = dec.Time.UTC()
 		// Coinbase transactions may not have signature fields
 		if dec.R != nil {
 			itx.R = (*big.Int)(dec.R)

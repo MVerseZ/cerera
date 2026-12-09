@@ -119,9 +119,15 @@ func UnmarshalFixedUnprefixedText(typname string, input, out []byte) error {
 // The zero value marshals as "0x0".
 //
 // Negative integers are not supported at this time. Attempting to marshal them will
-// return an error. Values larger than 256bits are rejected by Unmarshal but will be
-// marshaled without error.
+// return an error. Values larger than maxBigNibbles nibbles are rejected by Unmarshal
+// but will be marshaled without error.
 type Big big.Int
+
+// maxBigNibbles bounds Big unmarshalling. Besides ordinary 256-bit quantities,
+// transaction R/S fields carry ML-DSA signature and public key blobs
+// (ML-DSA-87: 4627-byte signature = 9254 nibbles), so the limit must be
+// generous enough to fit them.
+const maxBigNibbles = 16384 // 8 KiB
 
 // MarshalText implements encoding.TextMarshaler
 func (b Big) MarshalText() ([]byte, error) {
@@ -142,8 +148,8 @@ func (b *Big) UnmarshalText(input []byte) error {
 	if err != nil {
 		return err
 	}
-	if len(raw) > 64 {
-		return ErrBig256Range
+	if len(raw) > maxBigNibbles {
+		return ErrBigRange
 	}
 	words := make([]big.Word, len(raw)/bigWordNibbles+1)
 	end := len(raw)

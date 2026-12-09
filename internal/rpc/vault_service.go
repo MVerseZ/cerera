@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 
+	"github.com/cerera/config"
 	"github.com/cerera/core/common"
 	"github.com/cerera/core/storage"
 	"github.com/cerera/core/types"
@@ -12,7 +13,8 @@ import (
 )
 
 // VaultMethods returns JSON-RPC handlers for the vault service.
-func VaultMethods(v *storage.D5Vault) map[string]service.RPCHandler {
+// faucetCfg gates the faucet method and its limits; nil means enabled (default).
+func VaultMethods(v *storage.D5Vault, faucetCfg *config.FaucetConfig) map[string]service.RPCHandler {
 	return map[string]service.RPCHandler{
 		"getAll": func(ctx context.Context, params []any) (any, error) {
 			return v.GetAll(), nil
@@ -95,9 +97,12 @@ func VaultMethods(v *storage.D5Vault) map[string]service.RPCHandler {
 			if acc == nil {
 				return big.NewInt(0), nil
 			}
-			return acc.GetBalance(), nil
+			return acc.GetBalanceBI(), nil
 		},
 		"faucet": func(ctx context.Context, params []any) (any, error) {
+			if !faucetCfg.IsEnabled() {
+				return nil, fmt.Errorf("faucet is disabled on this node")
+			}
 			if len(params) < 2 {
 				return nil, fmt.Errorf("address and amount required")
 			}
@@ -146,6 +151,6 @@ func VaultMethods(v *storage.D5Vault) map[string]service.RPCHandler {
 }
 
 // RegisterVault registers vault RPC handlers on the service registry.
-func RegisterVault(reg *service.Registry, v *storage.D5Vault) error {
-	return reg.Register(service.NewService(service.VAULT_SERVICE_NAME, VaultMethods(v)))
+func RegisterVault(reg *service.Registry, v *storage.D5Vault, faucetCfg *config.FaucetConfig) error {
+	return reg.Register(service.NewService(service.VAULT_SERVICE_NAME, VaultMethods(v, faucetCfg)))
 }
