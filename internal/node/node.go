@@ -62,7 +62,7 @@ func New(cfg *config.Config, ctx context.Context, mode, port string, httpPort in
 		return nil, fmt.Errorf("failed to init vault: %w", err)
 	}
 	vault.SetEventPublisher(bus)
-	if err := rpc.RegisterVault(registry, vault); err != nil {
+	if err := rpc.RegisterVault(registry, vault, &cfg.FAUCET); err != nil {
 		return nil, fmt.Errorf("register vault RPC service: %w", err)
 	}
 

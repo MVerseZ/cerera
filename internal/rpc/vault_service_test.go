@@ -45,7 +45,7 @@ func asJSONMap(t *testing.T, v any) map[string]any {
 
 func TestVaultServiceCreateVerifyRestore(t *testing.T) {
 	v := testVault(t)
-	methods := VaultMethods(v)
+	methods := VaultMethods(v, nil)
 
 	created, err := call(t, methods, "create", "secret-pass")
 	if err != nil {
@@ -109,7 +109,7 @@ func balanceOf(t *testing.T, v any) *big.Float {
 
 func TestVaultServiceBalancesAndFaucet(t *testing.T) {
 	v := testVault(t)
-	methods := VaultMethods(v)
+	methods := VaultMethods(v, nil)
 
 	created, err := call(t, methods, "create", "pass")
 	if err != nil {
@@ -174,7 +174,7 @@ func TestVaultServiceBalancesAndFaucet(t *testing.T) {
 
 func TestVaultServiceParamErrors(t *testing.T) {
 	v := testVault(t)
-	methods := VaultMethods(v)
+	methods := VaultMethods(v, nil)
 
 	if _, err := call(t, methods, "create"); err == nil {
 		t.Fatal("expected error for missing passphrase")
@@ -217,9 +217,26 @@ func TestVaultServiceParamErrors(t *testing.T) {
 	}
 }
 
+func TestVaultServiceFaucetDisabled(t *testing.T) {
+	v := testVault(t)
+	disabled := false
+	methods := VaultMethods(v, &config.FaucetConfig{Enabled: &disabled})
+
+	_, err := call(t, methods, "faucet", "0x0000000000000000000000000000000000000000", "10")
+	if err == nil {
+		t.Fatal("expected error when faucet is disabled")
+	}
+
+	// nil config keeps the previous behavior: faucet enabled.
+	methods = VaultMethods(v, nil)
+	if _, err := call(t, methods, "faucet", "0x0000000000000000000000000000000000000000", "10"); err != nil {
+		t.Fatalf("faucet with nil config: %v", err)
+	}
+}
+
 func TestVaultServiceRestoreInvalidMnemonic(t *testing.T) {
 	v := testVault(t)
-	methods := VaultMethods(v)
+	methods := VaultMethods(v, nil)
 
 	if _, err := call(t, methods, "restore", "not a real mnemonic phrase at all", "pass"); err == nil {
 		t.Fatal("expected error for invalid mnemonic")
@@ -231,7 +248,7 @@ func TestRegisterVault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)
 	}
-	if err := RegisterVault(reg, testVault(t)); err != nil {
+	if err := RegisterVault(reg, testVault(t), nil); err != nil {
 		t.Fatalf("RegisterVault: %v", err)
 	}
 }

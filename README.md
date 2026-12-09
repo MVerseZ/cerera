@@ -131,6 +131,12 @@ Cerera generates configuration automatically on startup. You can also provide a 
   "POOL": {
     "MaxSize": 1024
   },
+  "FAUCET": {
+    "Enabled": true,
+    "MinAmount": 1,
+    "MaxAmount": 1000,
+    "CooldownHours": 1
+  },
   "IN_MEM": false,
   "AUTOGEN": true,
   "SEC": {
@@ -148,6 +154,7 @@ Cerera includes a built-in faucet for testing and development:
 - **Rate Limiting**: Maximum 1 request per hour per address
 - **Amount Limits**: 1–1000 tokens per request
 - **Security**: Built-in validation and cooldown mechanisms
+- **Config**: Set `"FAUCET": {"Enabled": false}` in `config.json` to disable the faucet on public/production nodes; `MinAmount`, `MaxAmount`, and `CooldownHours` override the defaults
 
 ```bash
 curl -X POST http://localhost:8080/ \
