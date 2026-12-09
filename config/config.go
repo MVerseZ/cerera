@@ -84,6 +84,20 @@ type HttpSecConfig struct {
 	// BindAddr limits the HTTP listener to a specific interface
 	// (e.g. "127.0.0.1" to accept only local connections). Empty binds all interfaces.
 	BindAddr string
+	// TLSCert is the path to the PEM certificate file used when TLS is enabled.
+	// Empty keeps the built-in default "./server.crt".
+	TLSCert string
+	// TLSKey is the path to the PEM private key file used when TLS is enabled.
+	// Empty keeps the built-in default "./server.key".
+	TLSKey string
+	// RateLimitRPS limits requests per second per client IP on the JSON-RPC and
+	// WebSocket endpoints (taken from the connection address, X-Forwarded-For is
+	// not trusted). 0 disables rate limiting (default, backwards compatible).
+	// /metrics is never limited.
+	RateLimitRPS float64
+	// RateLimitBurst is the token bucket size for RateLimitRPS. 0 derives a
+	// default from RateLimitRPS.
+	RateLimitBurst int
 }
 type Sec struct {
 	HTTP HttpSecConfig

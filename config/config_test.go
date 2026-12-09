@@ -263,6 +263,34 @@ func TestConvertSeedNodesToMultiaddr(t *testing.T) {
 	applySeedNodesFromEnv(nil)
 }
 
+func TestHttpSecTLSDefaults(t *testing.T) {
+	cfg := newDefaultConfig(nil)
+	if cfg.SEC.HTTP.TLSCert != "" || cfg.SEC.HTTP.TLSKey != "" {
+		t.Fatalf("default TLS paths must be empty: %+v", cfg.SEC.HTTP)
+	}
+}
+
+func TestReadConfigTLSCertKey(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ConfigFileName)
+	data := `{
+  "SEC": {"HTTP": {"TLS": true, "TLSCert": "/etc/cerera/fullchain.pem", "TLSKey": "/etc/cerera/privkey.pem"}}
+}`
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := ReadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.SEC.HTTP.TLS {
+		t.Fatal("TLS flag not parsed")
+	}
+	if cfg.SEC.HTTP.TLSCert != "/etc/cerera/fullchain.pem" || cfg.SEC.HTTP.TLSKey != "/etc/cerera/privkey.pem" {
+		t.Fatalf("TLS paths not parsed: %+v", cfg.SEC.HTTP)
+	}
+}
+
 func TestSplitAndTrim(t *testing.T) {
 	got := splitAndTrim(" a, ,b ,", ",")
 	if strings.Join(got, "|") != "a|b" {

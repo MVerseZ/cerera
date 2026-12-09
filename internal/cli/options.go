@@ -80,7 +80,17 @@ func ParseOptions(args []string) (Options, error) {
 		return opts, fmt.Errorf("load node key: %w", err)
 	}
 	cfg.SetAutoGen(true)
-	cfg.SEC.HTTP.TLS = *tls
+	// The -s flag overrides SEC.HTTP.TLS only when passed explicitly, so a
+	// TLS setting persisted in config.json is not silently reset to false.
+	tlsFlagSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "s" {
+			tlsFlagSet = true
+		}
+	})
+	if tlsFlagSet {
+		cfg.SEC.HTTP.TLS = *tls
+	}
 
 	opts.Config = *cfg
 	opts.Mode = *mode

@@ -111,7 +111,7 @@ go build ./cmd/cereractl
 | `-miner` | bool | `true` | Enable/disable block mining |
 | `-mem` | bool | `false` | In-memory storage (`true`) vs disk (`false`); ignored when `--data-dir` is set |
 | `-data-dir` | string | `""` | Data directory for `chain.dat`, `vault/`, and `config.json` (also `CERERA_DATA_DIR`) |
-| `-s` | bool | `false` | Enable HTTPS (TLS) |
+| `-s` | bool | `false` | Enable HTTPS (TLS); overrides `SEC.HTTP.TLS` only when passed explicitly |
 
 ## Joining the Public Testnet
 
@@ -153,9 +153,13 @@ Cerera generates configuration automatically on startup. You can also provide a 
   "SEC": {
     "HTTP": {
       "TLS": false,
+      "TLSCert": "",
+      "TLSKey": "",
       "AllowedOrigins": [],
       "AuthToken": "",
-      "BindAddr": ""
+      "BindAddr": "",
+      "RateLimitRPS": 0,
+      "RateLimitBurst": 0
     }
   }
 }
@@ -204,7 +208,8 @@ Browser cross-origin access is configured with `SEC.HTTP.AllowedOrigins` in `con
 
 - `SEC.HTTP.AuthToken` — requires an `Authorization: Bearer <token>` header on RPC and `/ws` requests (`/metrics` stays open for Prometheus). Requests without a valid token get HTTP 401.
 - `SEC.HTTP.BindAddr` — e.g. `"127.0.0.1"` to accept only local connections (put nginx/Caddy with auth or TLS in front for remote access).
-- `SEC.HTTP.TLS: true` with `server.crt`/`server.key` in the working directory, or terminate TLS at the reverse proxy.
+- `SEC.HTTP.RateLimitRPS` / `SEC.HTTP.RateLimitBurst` — per-client-IP token bucket on the JSON-RPC and WebSocket endpoints (`0` disables, the default). The client IP is taken from the connection address; `X-Forwarded-For` is not trusted, so rate limiting is exact only when the node is exposed directly, not behind a reverse proxy. `/metrics` is never limited.
+- `SEC.HTTP.TLS: true` with `server.crt`/`server.key` in the working directory (override the paths with `SEC.HTTP.TLSCert` / `SEC.HTTP.TLSKey`), or terminate TLS at the reverse proxy.
 
 ### Request format
 

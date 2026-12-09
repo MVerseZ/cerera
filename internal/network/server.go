@@ -22,25 +22,18 @@ func SetUpHttp(ctx context.Context, cfg *config.Config, port int) error {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
-	mux.Handle("/ws", HandleWebSockerRequest(ctx, cfg.SEC.HTTP))
-	mux.Handle("/", HandleRequest(ctx, cfg.SEC.HTTP))
+	rpcHandler := http.Handler(HandleRequest(ctx, cfg.SEC.HTTP))
+	wsHandler := http.Handler(HandleWebSockerRequest(ctx, cfg.SEC.HTTP))
+	if limit := rateLimitMiddleware(ctx, cfg.SEC.HTTP); limit != nil {
+		rpcHandler = limit(rpcHandler)
+		wsHandler = limit(wsHandler)
+	}
+	mux.Handle("/ws", wsHandler)
+	mux.Handle("/", rpcHandler)
 
-	listener, err := net.Listen("tcp", net.JoinHostPort(cfg.SEC.HTTP.BindAddr, strconv.Itoa(port)))
+	server, listener, err := buildHTTPServer(cfg, mux, port)
 	if err != nil {
-		return fmt.Errorf("listen for HTTP RPC on port %d: %w (stop other cerera.exe or use --http=<other port>)", port, err)
-	}
-	server := &http.Server{
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
-	if cfg.SEC.HTTP.TLS {
-		cert, err := tls.LoadX509KeyPair("./server.crt", "./server.key")
-		if err != nil {
-			_ = listener.Close()
-			return fmt.Errorf("load HTTPS certificate: %w", err)
-		}
-		server.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		return err
 	}
 
 	go func() {
@@ -54,7 +47,7 @@ func SetUpHttp(ctx context.Context, cfg *config.Config, port int) error {
 	}()
 	go func() {
 		var serveErr error
-		if cfg.SEC.HTTP.TLS {
+		if server.TLSConfig != nil {
 			serveErr = server.ServeTLS(listener, "", "")
 		} else {
 			serveErr = server.Serve(listener)
@@ -63,6 +56,46 @@ func SetUpHttp(ctx context.Context, cfg *config.Config, port int) error {
 			httpLogger.Errorw("HTTP server stopped unexpectedly", "err", serveErr)
 		}
 	}()
-	httpLogger.Infow("HTTP server started", "port", port, "tls", cfg.SEC.HTTP.TLS)
+	httpLogger.Infow("HTTP server started", "port", port, "tls", server.TLSConfig != nil)
 	return nil
+}
+
+// buildHTTPServer binds the listener and assembles the http.Server with the
+// hardening timeouts. Callers own closing the listener on error paths where
+// the server is not returned.
+func buildHTTPServer(cfg *config.Config, mux *http.ServeMux, port int) (*http.Server, net.Listener, error) {
+	listener, err := net.Listen("tcp", net.JoinHostPort(cfg.SEC.HTTP.BindAddr, strconv.Itoa(port)))
+	if err != nil {
+		return nil, nil, fmt.Errorf("listen for HTTP RPC on port %d: %w (stop other cerera.exe or use --http=<other port>)", port, err)
+	}
+	server := &http.Server{
+		Handler: mux,
+		// ReadHeaderTimeout bounds slowloris-style header dribbling;
+		// ReadTimeout bounds the whole request including the body.
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		// WriteTimeout caps response writing. It does not apply to WebSocket
+		// connections: after the Upgrade hijack the server no longer owns the
+		// connection, so long-lived /ws sessions are unaffected.
+		WriteTimeout:   30 * time.Second,
+		IdleTimeout:    60 * time.Second,
+		MaxHeaderBytes: 1 << 16, // 64 KiB
+	}
+	if cfg.SEC.HTTP.TLS {
+		certPath := cfg.SEC.HTTP.TLSCert
+		if certPath == "" {
+			certPath = "./server.crt"
+		}
+		keyPath := cfg.SEC.HTTP.TLSKey
+		if keyPath == "" {
+			keyPath = "./server.key"
+		}
+		cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+		if err != nil {
+			_ = listener.Close()
+			return nil, nil, fmt.Errorf("load HTTPS certificate: %w", err)
+		}
+		server.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	}
+	return server, listener, nil
 }
