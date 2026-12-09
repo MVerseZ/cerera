@@ -8,8 +8,12 @@ import (
 
 func TestNATOptionsAndConfig(t *testing.T) {
 	opts := GetNATOptions(&config.Config{})
-	if len(opts) != 5 {
+	if len(opts) != 4 {
 		t.Fatalf("options %d", len(opts))
+	}
+	withRelaySvc := GetNATOptions(&config.Config{NetCfg: config.NetworkConfig{RelayService: true}})
+	if len(withRelaySvc) != 5 {
+		t.Fatalf("relay service options %d", len(withRelaySvc))
 	}
 	withRelay := GetNATOptions(&config.Config{NetCfg: config.NetworkConfig{RelayNodes: []string{"/ip4/10.0.0.1/tcp/4001"}}})
 	if len(withRelay) != len(opts) {

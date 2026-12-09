@@ -18,8 +18,12 @@ func GetNATOptions(cfg *config.Config) []libp2p.Option {
 	// Enable hole punching for direct connections through NAT
 	opts = append(opts, libp2p.EnableHolePunching())
 
-	// Enable relay service - allows this node to be a relay for others
-	opts = append(opts, libp2p.EnableRelayService())
+	// Enable relay service - this node relays traffic for others. Disabled by
+	// default: a public node should not forward third-party traffic unless it
+	// is explicitly meant to be a relay.
+	if cfg.NetCfg.RelayService {
+		opts = append(opts, libp2p.EnableRelayService())
+	}
 
 	// Enable relay client - allows this node to connect through relays
 	opts = append(opts, libp2p.EnableRelay())

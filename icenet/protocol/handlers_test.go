@@ -292,3 +292,64 @@ func TestRequestStatusToUnreachablePeer(t *testing.T) {
 		t.Fatal("expected error requesting status from unreachable peer")
 	}
 }
+
+func TestRequestBlocksClampsOversizedCount(t *testing.T) {
+	_, client, serverHost, _ := setupHandlerPair(t, testServiceProvider(t, 10))
+
+	// A malicious peer could ask for a huge count; the server must clamp it.
+	blocks, err := client.RequestBlocks(testCtx(t), serverHost.ID(), 0, 100000)
+	if err != nil {
+		t.Fatalf("RequestBlocks: %v", err)
+	}
+	if len(blocks) > MaxBlocksPerRequest {
+		t.Fatalf("server returned %d blocks, want at most %d", len(blocks), MaxBlocksPerRequest)
+	}
+	if len(blocks) != 11 { // genesis + 10 blocks
+		t.Fatalf("blocks = %d, want 11", len(blocks))
+	}
+}
+
+func TestStatusRejectsDifferentChainID(t *testing.T) {
+	_, _, serverHost, clientHost := setupHandlerPair(t, testServiceProvider(t, 5))
+	ctx := testCtx(t)
+
+	s, err := clientHost.NewStream(ctx, serverHost.ID(), StatusProtocolID)
+	if err != nil {
+		t.Fatalf("NewStream: %v", err)
+	}
+	defer s.Close()
+
+	// Declare a chain ID different from the server's (25331).
+	if err := NewEncoder(s).Encode(NewStatusRequest(999, "test-1.0", common.Hash{}, types.Address{})); err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	_ = s.CloseWrite()
+
+	// The server must drop the stream without a response.
+	if _, err := NewDecoder(s).Decode(); err == nil {
+		t.Fatal("expected stream to be dropped for a mismatched chain ID")
+	}
+}
+
+func TestStatusAllowsUnspecifiedChainID(t *testing.T) {
+	_, _, serverHost, clientHost := setupHandlerPair(t, testServiceProvider(t, 5))
+	ctx := testCtx(t)
+
+	s, err := clientHost.NewStream(ctx, serverHost.ID(), StatusProtocolID)
+	if err != nil {
+		t.Fatalf("NewStream: %v", err)
+	}
+	defer s.Close()
+
+	// Chain ID 0 means "unspecified" (legacy clients) and must be let through.
+	if err := NewEncoder(s).Encode(NewStatusRequest(0, "test-1.0", common.Hash{}, types.Address{})); err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	resp, err := NewDecoder(s).Decode()
+	if err != nil {
+		t.Fatalf("expected status response for unspecified chain ID, got error: %v", err)
+	}
+	if _, ok := resp.(*StatusResponse); !ok {
+		t.Fatalf("unexpected response type %T", resp)
+	}
+}

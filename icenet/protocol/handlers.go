@@ -87,6 +87,11 @@ func (h *Handler) SetOnVote(callback func(*VoteMessage, peer.ID)) {
 	h.onVote = callback
 }
 
+// MaxBlocksPerRequest caps how many blocks a peer may request in a single
+// GetBlocks message. An unbounded Count would otherwise let a remote peer
+// drive a huge allocation in the serving node.
+const MaxBlocksPerRequest = 512
+
 // handleStatusStream handles incoming status protocol streams (node <-stream<- candidate)
 func (h *Handler) handleStatusStream(s network.Stream) {
 	defer s.Close()
@@ -111,6 +116,18 @@ func (h *Handler) handleStatusStream(s network.Stream) {
 	statusReq, ok := msg.(*StatusRequest)
 	if !ok {
 		protocolLogger().Warnw("Unexpected message type", "peer", remotePeer, "type", msg.Type())
+		return
+	}
+
+	// Drop peers that declare a different chain. A zero chain ID means the
+	// requester did not specify one (legacy/unspecified clients) and is let
+	// through; a mismatched non-zero ID is a different network.
+	if h.serviceProvider != nil && statusReq.ChainID != 0 && statusReq.ChainID != h.serviceProvider.GetChainID() {
+		protocolLogger().Warnw("Peer is on a different chain, dropping",
+			"peer", remotePeer,
+			"peerChainID", statusReq.ChainID,
+			"ourChainID", h.serviceProvider.GetChainID(),
+		)
 		return
 	}
 
@@ -217,6 +234,14 @@ func (h *Handler) handleGetBlocksRequest(req *GetBlocksRequest, encoder *Encoder
 		response := NewBlocksResponse(nil, req.StartHeight, 0, false)
 		encoder.Encode(response)
 		return
+	}
+
+	// Clamp unbounded request fields before using them for allocation.
+	if req.Count > MaxBlocksPerRequest {
+		req.Count = MaxBlocksPerRequest
+	}
+	if req.StartHeight < 0 {
+		req.StartHeight = 0
 	}
 
 	blocks := make([]*block.Block, 0, req.Count)

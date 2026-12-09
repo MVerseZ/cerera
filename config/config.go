@@ -47,6 +47,7 @@ type NetworkConfig struct {
 	// Libp2p specific configuration
 	BootstrapNodes []string // libp2p bootstrap nodes в формате multiaddr (например: "/ip4/192.168.1.6/tcp/31100/p2p/QmPeerID"). Если пусто, используется SeedNodes
 	RelayNodes     []string // libp2p relay nodes в формате multiaddr для NAT traversal (опционально)
+	RelayService   bool     // включить relay service: нода ретранслирует трафик для других (по умолчанию: false; не включать на публичных нодах без необходимости)
 	DHTServerMode  bool     // включить DHT server mode для bootstrap узлов (по умолчанию: false, auto mode)
 	EnableMDNS     bool     // включить mDNS discovery для локальной сети (по умолчанию: true)
 }

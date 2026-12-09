@@ -13,6 +13,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/p2p/host/resource-manager"
 	"github.com/libp2p/go-libp2p/p2p/security/noise"
 	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
 	"github.com/multiformats/go-multiaddr"
@@ -62,6 +63,16 @@ func NewHost(ctx context.Context, cfg *config.Config, port string) (CereraHost, 
 		libp2p.DefaultMuxers,
 		libp2p.DefaultPeerstore,
 	}
+
+	// Explicit resource manager with autoscaling limits: caps memory,
+	// connections and streams per peer so a single remote peer cannot
+	// exhaust node resources.
+	limiter := rcmgr.NewFixedLimiter(rcmgr.DefaultLimits.AutoScale())
+	rm, err := rcmgr.NewResourceManager(limiter)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create resource manager: %w", err)
+	}
+	opts = append(opts, libp2p.ResourceManager(rm))
 
 	// Add NAT traversal options
 	natOpts := nat.GetNATOptions(cfg)
