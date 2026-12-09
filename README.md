@@ -141,7 +141,10 @@ Cerera generates configuration automatically on startup. You can also provide a 
   "AUTOGEN": true,
   "SEC": {
     "HTTP": {
-      "TLS": false
+      "TLS": false,
+      "AllowedOrigins": [],
+      "AuthToken": "",
+      "BindAddr": ""
     }
   }
 }
@@ -185,6 +188,12 @@ WebSocket ping/pong is available at `GET /ws`.
 Prometheus metrics: `GET /metrics`.
 
 Browser cross-origin access is configured with `SEC.HTTP.AllowedOrigins` in `config.json`. An empty list allows same-origin requests only.
+
+**Protecting the API (production):** the JSON-RPC and WebSocket endpoints are unauthenticated by default. For any node exposed beyond localhost, set:
+
+- `SEC.HTTP.AuthToken` — requires an `Authorization: Bearer <token>` header on RPC and `/ws` requests (`/metrics` stays open for Prometheus). Requests without a valid token get HTTP 401.
+- `SEC.HTTP.BindAddr` — e.g. `"127.0.0.1"` to accept only local connections (put nginx/Caddy with auth or TLS in front for remote access).
+- `SEC.HTTP.TLS: true` with `server.crt`/`server.key` in the working directory, or terminate TLS at the reverse proxy.
 
 ### Request format
 

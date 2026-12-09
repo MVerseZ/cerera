@@ -612,8 +612,9 @@ func (v *D5Vault) SyncFromDB() error {
 			continue
 		}
 
-		// Try to deserialize account, skip on error
-		// TODO ERROR IN THIS GOROUTINE WHEN DB USAGE
+		// Deserialize defensively: account parsing is bounds-checked, so a
+		// corrupted or foreign record is skipped, not fatal. The recover is a
+		// last-resort guard so a single bad record cannot abort startup.
 		func() {
 			defer func() {
 				if r := recover(); r != nil {

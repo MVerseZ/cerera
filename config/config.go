@@ -74,6 +74,13 @@ func boolPtr(b bool) *bool { return &b }
 type HttpSecConfig struct {
 	TLS            bool
 	AllowedOrigins []string
+	// AuthToken, when non-empty, requires an "Authorization: Bearer <token>"
+	// header on the JSON-RPC and WebSocket endpoints. Metrics stay open for
+	// Prometheus. Empty keeps the API unauthenticated (dev default).
+	AuthToken string
+	// BindAddr limits the HTTP listener to a specific interface
+	// (e.g. "127.0.0.1" to accept only local connections). Empty binds all interfaces.
+	BindAddr string
 }
 type Sec struct {
 	HTTP HttpSecConfig

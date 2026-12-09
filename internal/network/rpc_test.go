@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cerera/config"
 	"github.com/cerera/internal/service"
 )
 
@@ -63,7 +64,7 @@ func TestHandleRequestJSONRPCAndNotification(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := service.WithRegistry(context.Background(), registry)
-	handler := HandleRequest(ctx)
+	handler := HandleRequest(ctx, config.HttpSecConfig{})
 
 	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"jsonrpc":"2.0","method":"svc.value","params":[],"id":"x"}`))
 	request.Header.Set("Content-Type", "application/json")
@@ -95,7 +96,7 @@ func TestHandleRequestJSONRPCAndNotification(t *testing.T) {
 }
 
 func TestHandleRequestLimitsAndOrigins(t *testing.T) {
-	handler := HandleRequest(context.Background(), []string{"https://app.example"})
+	handler := HandleRequest(context.Background(), config.HttpSecConfig{AllowedOrigins: []string{"https://app.example"}})
 	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Origin", "https://evil.example")
@@ -121,6 +122,49 @@ func TestHandleRequestLimitsAndOrigins(t *testing.T) {
 	}
 }
 
+func TestHandleRequestAuthToken(t *testing.T) {
+	sec := config.HttpSecConfig{AuthToken: "secret-token"}
+	handler := HandleRequest(context.Background(), sec)
+	body := `{"jsonrpc":"2.0","method":"svc.value","params":[],"id":1}`
+
+	// no token -> 401
+	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", response.Code)
+	}
+
+	// wrong token -> 401
+	request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer wrong")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 with wrong token, got %d", response.Code)
+	}
+
+	// correct token -> passes auth (method error is fine, auth is what we test)
+	request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer secret-token")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code == http.StatusUnauthorized {
+		t.Fatalf("expected request with valid token to pass auth")
+	}
+
+	// preflight OPTIONS is not challenged
+	request = httptest.NewRequest(http.MethodOptions, "/", nil)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("expected preflight to pass, got %d", response.Code)
+	}
+}
+
 func TestHandleRequestPropagatesClientCancellation(t *testing.T) {
 	registry, err := service.NewRegistry()
 	if err != nil {
@@ -138,7 +182,7 @@ func TestHandleRequestPropagatesClientCancellation(t *testing.T) {
 	})); err != nil {
 		t.Fatal(err)
 	}
-	handler := HandleRequest(service.WithRegistry(context.Background(), registry))
+	handler := HandleRequest(service.WithRegistry(context.Background(), registry), config.HttpSecConfig{})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"jsonrpc":"2.0","method":"svc.wait","id":1}`)).WithContext(ctx)
