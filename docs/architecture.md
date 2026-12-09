@@ -139,7 +139,6 @@ ICENet предоставляет транспорт и сетевые серв�
 
 - В `internal/node` вызывается `gigea.Init`; консенсус создаётся при `ice.SetServiceProvider`.
 - Miner и validator подписаны на [`internal/observer`](internal/observer) Bus (`ChainReorged`, `ChainHeadUpdated`, `TxAccepted`, `AccountCreated`); HTTP RPC registry и bus — разные границы.
-- `internal/mesh` содержит отдельную сетевую реализацию; основная точка запуска узла использует `icenet.Start` и libp2p.
 - Локальный vault и данные цепочки — отдельные хранилища. Конкретные пути и режим памяти определяются конфигурацией и параметрами запуска.
 
 ## Развёртывание

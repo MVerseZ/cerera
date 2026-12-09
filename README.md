@@ -46,7 +46,6 @@ cerera/
 ├── internal/              # Internal implementation packages
 │   ├── coinbase/          # Coinbase, faucet, and staking logic
 │   ├── consensus/         # Local consensus algorithm
-│   ├── mesh/              # libp2p node, DHT, static peers
 │   ├── miner/             # PoW mining worker
 │   ├── network/           # HTTP API server
 │   ├── observer/          # Event observer/bus
