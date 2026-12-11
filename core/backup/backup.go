@@ -349,6 +349,60 @@ func readTarEntry(archivePath, entryName string) ([]byte, error) {
 	return nil, fmt.Errorf("manifest not found in archive")
 }
 
+func secureJoin(destDir, entryName string) (string, error) {
+	if entryName == "" || strings.ContainsRune(entryName, '\x00') {
+		return "", fmt.Errorf("invalid empty tar path")
+	}
+	normalized := strings.ReplaceAll(entryName, "\\", "/")
+	if strings.HasPrefix(normalized, "/") {
+		return "", fmt.Errorf("absolute tar path not allowed: %s", entryName)
+	}
+	local := filepath.FromSlash(normalized)
+	if !filepath.IsLocal(local) {
+		return "", fmt.Errorf("invalid tar path: %s", entryName)
+	}
+	base, err := filepath.Abs(destDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve destination dir: %w", err)
+	}
+	target := filepath.Join(base, local)
+	rel, err := filepath.Rel(base, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("invalid tar path: %s", entryName)
+	}
+	return target, nil
+}
+
+func ensureNoSymlinkParents(baseDir, target string) error {
+	base, err := filepath.Abs(baseDir)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(target)
+	rel, err := filepath.Rel(base, dir)
+	if err != nil {
+		return err
+	}
+	current := base
+	if rel == "." {
+		return nil
+	}
+	for _, part := range strings.Split(rel, string(os.PathSeparator)) {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to extract through symlink %s", current)
+		}
+	}
+	return nil
+}
+
 func extractArchive(archivePath, destDir string) error {
 	file, err := os.Open(archivePath)
 	if err != nil {
@@ -362,6 +416,11 @@ func extractArchive(archivePath, destDir string) error {
 	}
 	defer gz.Close()
 
+	baseDir, err := filepath.Abs(destDir)
+	if err != nil {
+		return fmt.Errorf("resolve destination dir: %w", err)
+	}
+
 	tr := tar.NewReader(gz)
 	for {
 		header, err := tr.Next()
@@ -371,10 +430,12 @@ func extractArchive(archivePath, destDir string) error {
 		if err != nil {
 			return err
 		}
-		target := filepath.Join(destDir, filepath.FromSlash(header.Name))
-		if !strings.HasPrefix(filepath.Clean(target), filepath.Clean(destDir)+string(os.PathSeparator)) &&
-			filepath.Clean(target) != filepath.Clean(destDir) {
-			return fmt.Errorf("invalid tar path: %s", header.Name)
+		target, err := secureJoin(baseDir, header.Name)
+		if err != nil {
+			return err
+		}
+		if err := ensureNoSymlinkParents(baseDir, target); err != nil {
+			return err
 		}
 
 		switch header.Typeflag {
@@ -385,6 +446,9 @@ func extractArchive(archivePath, destDir string) error {
 		case tar.TypeReg, tar.TypeRegA:
 			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 				return err
+			}
+			if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("refusing to overwrite symlink %s", target)
 			}
 			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(header.Mode))
 			if err != nil {

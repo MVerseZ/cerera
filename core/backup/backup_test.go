@@ -1,6 +1,8 @@
 package backup_test
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"os"
 	"path/filepath"
 	"testing"
@@ -72,4 +74,66 @@ func TestRestoreRejectsExistingWithoutForce(t *testing.T) {
 
 	_, err = backup.Restore(archivePath, dstDir, true)
 	require.NoError(t, err)
+}
+
+func writeMaliciousArchive(t *testing.T, entries []tar.Header, bodies [][]byte) string {
+	t.Helper()
+	archivePath := filepath.Join(t.TempDir(), "malicious.tar.gz")
+	f, err := os.Create(archivePath)
+	require.NoError(t, err)
+	defer f.Close()
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	for i, h := range entries {
+		if (h.Typeflag == tar.TypeReg || h.Typeflag == tar.TypeRegA) && h.Size == 0 && i < len(bodies) {
+			h.Size = int64(len(bodies[i]))
+		}
+		require.NoError(t, tw.WriteHeader(&h))
+		if h.Size > 0 && i < len(bodies) {
+			_, err := tw.Write(bodies[i])
+			require.NoError(t, err)
+		}
+	}
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
+	return archivePath
+}
+
+func TestRestoreRejectsZipSlipAndSymlinks(t *testing.T) {
+	parent := t.TempDir()
+	dstDir := filepath.Join(parent, "data")
+	require.NoError(t, os.MkdirAll(dstDir, 0o700))
+
+	cases := []struct {
+		name string
+		hdr  tar.Header
+	}{
+		{"parent traversal", tar.Header{Name: "../evil.txt", Typeflag: tar.TypeReg, Mode: 0o600, Size: 4}},
+		{"nested traversal", tar.Header{Name: "vault/../../evil.txt", Typeflag: tar.TypeReg, Mode: 0o600, Size: 4}},
+		{"windows traversal", tar.Header{Name: `..\evil.txt`, Typeflag: tar.TypeReg, Mode: 0o600, Size: 4}},
+		{"absolute path", tar.Header{Name: "/tmp/evil.txt", Typeflag: tar.TypeReg, Mode: 0o600, Size: 4}},
+		{"symlink entry", tar.Header{Name: "vault/link", Typeflag: tar.TypeSymlink, Linkname: "../evil.txt", Mode: 0o777}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			archive := writeMaliciousArchive(t, []tar.Header{tc.hdr}, [][]byte{[]byte("evil")})
+			_, err := backup.Restore(archive, dstDir, false)
+			require.Error(t, err)
+			_, statErr := os.Stat(filepath.Join(parent, "evil.txt"))
+			require.True(t, os.IsNotExist(statErr), "archive wrote outside destination directory")
+		})
+	}
+
+	outside := t.TempDir()
+	linkDir := filepath.Join(dstDir, config.VaultDirName)
+	if err := os.Symlink(outside, linkDir); err == nil {
+		archive := writeMaliciousArchive(t, []tar.Header{
+			{Name: config.VaultDirName + "/pwned.txt", Typeflag: tar.TypeReg, Mode: 0o600, Size: 4},
+		}, [][]byte{[]byte("evil")})
+		_, err := backup.Restore(archive, dstDir, false)
+		require.Error(t, err, "restore must not write through a symlink inside data dir")
+		_, statErr := os.Stat(filepath.Join(outside, "pwned.txt"))
+		require.True(t, os.IsNotExist(statErr))
+	}
 }

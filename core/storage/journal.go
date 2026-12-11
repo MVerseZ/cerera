@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/akrylysov/pogreb"
 	"github.com/cerera/core/account"
@@ -67,6 +68,9 @@ func encrypt(data []byte, key []byte) ([]byte, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
+	}
+	if len(data) > math.MaxInt-aes.BlockSize {
+		return nil, errors.New("plaintext too large to encrypt")
 	}
 	ciphertext := make([]byte, aes.BlockSize+len(data))
 	iv := ciphertext[:aes.BlockSize]
