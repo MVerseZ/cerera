@@ -2,6 +2,7 @@ package consensus
 
 import (
 	"context"
+	"crypto/rand"
 	"testing"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/cerera/core/common"
 	"github.com/cerera/core/types"
 	"github.com/cerera/internal/message"
+	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 )
 
@@ -157,4 +159,183 @@ func TestRoundTimeout_EmitsCallback(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatalf("expected timeout callback")
 	}
+}
+
+func TestTwoValidatorsCountSelfVotes(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	local := peer.ID("local")
+	vm := NewVotingManager(ctx, local, types.Address{})
+	for _, v := range []peer.ID{local, "v2"} {
+		vm.GetValidatorSet().AddValidator(v)
+	}
+
+	prepCh := make(chan struct{}, 1)
+	commitCh := make(chan struct{}, 1)
+	vm.SetOnPrepareQuorum(func(common.Hash, int) { prepCh <- struct{}{} })
+	vm.SetOnCommitQuorum(func(common.Hash, int) { commitCh <- struct{}{} })
+
+	b := testBlock(1, "two-node-block")
+	preprepare := NewVotingMessage(message.MTPrePrepare, b.Hash, 1, 0, 1, "v2", types.Address{}, VoteApprove)
+	preprepare.Block = b
+	if err := vm.HandlePrePrepare(preprepare, "v2"); err != nil {
+		t.Fatalf("HandlePrePrepare: %v", err)
+	}
+	if got := vm.GetCurrentRound().GetPrepareVoteCount(); got != 1 {
+		t.Fatalf("local prepare vote not counted: got %d, want 1", got)
+	}
+
+	if err := vm.HandlePrepare(NewVotingMessage(message.MTPrepare, b.Hash, 1, 0, 1, "v2", types.Address{}, VoteApprove), "v2"); err != nil {
+		t.Fatalf("HandlePrepare: %v", err)
+	}
+	select {
+	case <-prepCh:
+	case <-time.After(time.Second):
+		t.Fatal("expected prepare quorum with 2 of 2 votes")
+	}
+
+	if err := vm.HandleCommit(NewVotingMessage(message.MTCommit, b.Hash, 1, 0, 1, "v2", types.Address{}, VoteApprove), "v2"); err != nil {
+		t.Fatalf("HandleCommit: %v", err)
+	}
+	select {
+	case <-commitCh:
+	case <-time.After(time.Second):
+		t.Fatal("expected commit quorum with 2 of 2 votes")
+	}
+}
+
+func TestProposerAdvancesFromPrepareToCommit(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	local := peer.ID("local")
+	vm := NewVotingManager(ctx, local, types.Address{})
+	for _, v := range []peer.ID{local, "v2", "v3"} {
+		vm.GetValidatorSet().AddValidator(v)
+	}
+	commitCh := make(chan struct{}, 1)
+	vm.SetOnCommitQuorum(func(common.Hash, int) { commitCh <- struct{}{} })
+
+	b := testBlock(1, "proposer-block")
+	if err := vm.StartRound(b, 0, 1); err != nil {
+		t.Fatalf("StartRound: %v", err)
+	}
+	round := vm.GetCurrentRound()
+	if round.GetState() != StatePrepare {
+		t.Fatalf("proposer round state = %s, want Prepare after StartRound", round.GetState())
+	}
+	if round.GetPrepareVoteCount() != 1 {
+		t.Fatalf("proposer prepare votes = %d, want 1", round.GetPrepareVoteCount())
+	}
+
+	for _, v := range []peer.ID{"v2", "v3"} {
+		if err := vm.HandlePrepare(NewVotingMessage(message.MTPrepare, b.Hash, 1, 0, 1, v, types.Address{}, VoteApprove), v); err != nil {
+			t.Fatalf("HandlePrepare: %v", err)
+		}
+	}
+	if round.GetState() != StateCommit {
+		t.Fatalf("proposer round state = %s, want Commit after 3/3 prepare votes", round.GetState())
+	}
+	for _, v := range []peer.ID{"v2", "v3"} {
+		if err := vm.HandleCommit(NewVotingMessage(message.MTCommit, b.Hash, 1, 0, 1, v, types.Address{}, VoteApprove), v); err != nil {
+			t.Fatalf("HandleCommit: %v", err)
+		}
+	}
+	select {
+	case <-commitCh:
+	case <-time.After(time.Second):
+		t.Fatal("expected commit quorum on proposer")
+	}
+}
+
+func TestThreeNodeExchangeReachesCommitOnVoters(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	_, pubA, _ := crypto.GenerateEd25519Key(rand.Reader)
+	_, pubB, _ := crypto.GenerateEd25519Key(rand.Reader)
+	_, pubC, _ := crypto.GenerateEd25519Key(rand.Reader)
+	idA, _ := peer.IDFromPublicKey(pubA)
+	idB, _ := peer.IDFromPublicKey(pubB)
+	idC, _ := peer.IDFromPublicKey(pubC)
+
+	var proposerBroadcasts []*VotingMessage
+	mkVM := func(id peer.ID, sink *[]*VotingMessage) *VotingManager {
+		vm := NewVotingManager(ctx, id, types.Address{})
+		for _, v := range []peer.ID{idA, idB, idC} {
+			vm.GetValidatorSet().AddValidator(v)
+		}
+		vm.SetBroadcastVote(func(msg *VotingMessage) error {
+			if sink != nil {
+				*sink = append(*sink, msg)
+			}
+			return nil
+		})
+		return vm
+	}
+
+	proposer := mkVM(idA, &proposerBroadcasts)
+	voter2 := mkVM(idB, nil)
+	voter3 := mkVM(idC, nil)
+	var voterBroadcasts []*VotingMessage
+	voter2.SetBroadcastVote(func(msg *VotingMessage) error { voterBroadcasts = append(voterBroadcasts, msg); return nil })
+	voter3.SetBroadcastVote(func(msg *VotingMessage) error { voterBroadcasts = append(voterBroadcasts, msg); return nil })
+
+	b := testBlock(1, "three-node-block")
+	if err := proposer.StartRound(b, 0, 1); err != nil {
+		t.Fatalf("StartRound: %v", err)
+	}
+
+	handle := func(vm *VotingManager, msg *VotingMessage) {
+		data := mustMarshal(t, msg)
+		decoded, err := UnmarshalVotingMessage(data)
+		if err != nil {
+			t.Fatalf("Unmarshal: %v", err)
+		}
+		switch msg.Type {
+		case message.MTPrePrepare:
+			_ = vm.HandlePrePrepare(decoded, msg.VoterID)
+		case message.MTPrepare:
+			_ = vm.HandlePrepare(decoded, msg.VoterID)
+		case message.MTCommit:
+			_ = vm.HandleCommit(decoded, msg.VoterID)
+		}
+	}
+	deliver := func(msg *VotingMessage) {
+		switch msg.VoterID {
+		case idA:
+			handle(voter2, msg)
+			handle(voter3, msg)
+		case idB:
+			handle(proposer, msg)
+			handle(voter3, msg)
+		case idC:
+			handle(proposer, msg)
+			handle(voter2, msg)
+		}
+	}
+
+	for _, msg := range proposerBroadcasts {
+		deliver(msg)
+	}
+	for i := 0; i < len(voterBroadcasts); i++ {
+		deliver(voterBroadcasts[i])
+	}
+
+	if voter2.GetCurrentRound() == nil || voter2.GetCurrentRound().GetState() != StateCommit {
+		t.Fatalf("voter2 did not reach Commit phase after receiving proposer Prepare")
+	}
+	if voter3.GetCurrentRound() == nil || voter3.GetCurrentRound().GetState() != StateCommit {
+		t.Fatalf("voter3 did not reach Commit phase after receiving proposer Prepare")
+	}
+}
+
+func mustMarshal(t *testing.T, msg *VotingMessage) []byte {
+	t.Helper()
+	data, err := msg.Marshal()
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	return data
 }

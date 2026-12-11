@@ -198,6 +198,8 @@ func (v *CoreValidator) FindTransaction(hash common.Hash) *types.GTransaction {
 }
 
 func (v *CoreValidator) ExecuteTransaction(tx types.GTransaction) error {
+	v.simMu.Lock()
+	defer v.simMu.Unlock()
 	err := v.applyTransaction(tx, true)
 	if err == nil && v.vault != nil {
 		if flushErr := v.vault.Flush(); flushErr != nil {
@@ -555,6 +557,8 @@ func (v *CoreValidator) simulateBlockStateRoot(b *block.Block) (common.Hash, err
 
 // ReplayChain resets vault/tx state to baseline and re-applies canonical blocks.
 func (v *CoreValidator) ReplayChain(blocks []*block.Block) error {
+	v.simMu.Lock()
+	defer v.simMu.Unlock()
 	vault := v.vault
 	if vault == nil {
 		return errors.New("vault not initialized")

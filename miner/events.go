@@ -55,12 +55,10 @@ func (m *miner) onTxAccepted(tx *types.GTransaction) {
 	worker := m.worker
 	m.mu.Unlock()
 
+	if !m.canMineNextBlock() {
+		return
+	}
 	txs := m.pool.GetMiningPackage(packageSize)
 	minerLogger().Infow("[MINER] New pool tx, restarting miner", "tx", tx.Hash(), "txs", len(txs))
-	if worker != nil {
-		task := m.newTask(txs)
-		if task != nil {
-			worker.Compute(task)
-		}
-	}
+	m.computeTask(worker, m.newTask(txs))
 }

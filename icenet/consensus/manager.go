@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -12,7 +13,6 @@ import (
 	"github.com/cerera/core/block"
 	"github.com/cerera/core/common"
 	"github.com/cerera/core/events"
-	"github.com/cerera/core/storage"
 	"github.com/cerera/core/types"
 	"github.com/cerera/icenet/metrics"
 	"github.com/cerera/icenet/peers"
@@ -40,11 +40,13 @@ type Manager struct {
 	blocksMu sync.RWMutex
 	blocks   map[common.Hash]*block.Block
 
-	mu          sync.RWMutex
-	ctx         context.Context
-	cancel      context.CancelFunc
-	currentView int64
-	sequenceID  int64
+	mu           sync.RWMutex
+	ctx          context.Context
+	cancel       context.CancelFunc
+	currentView  int64
+	sequenceID   int64
+	seedNodesSet bool
+	autoRegister bool
 
 	eventsPublisher events.Publisher
 	broadcastMsg    func(int, []byte, []byte) error
@@ -76,6 +78,7 @@ func NewManager(
 		cancel:          cancel,
 		currentView:     0,
 		sequenceID:      0,
+		autoRegister:    true,
 		blocks:          make(map[common.Hash]*block.Block),
 	}
 
@@ -91,7 +94,7 @@ func NewManager(
 // Start starts the consensus manager
 func (m *Manager) Start() {
 	m.voting.Start()
-	if m.peerManager != nil {
+	if m.peerManager != nil && m.isAutoRegister() {
 		m.AutoRegisterValidators()
 	} else if !m.IsValidator(m.host.ID()) {
 		m.AddValidator(m.host.ID())
@@ -108,7 +111,13 @@ func (m *Manager) Start() {
 // consensus rounds locally (GossipSub does not deliver self-published messages).
 // Disabled when SEED_NODES is set (multi-node deployment): wait for peer votes instead.
 func (m *Manager) isSoloMode() bool {
-	if seedNodesConfigured() {
+	if SeedNodesConfigured() {
+		return false
+	}
+	m.mu.RLock()
+	hasConfigSeeds := m.seedNodesSet
+	m.mu.RUnlock()
+	if hasConfigSeeds {
 		return false
 	}
 	if m.peerManager == nil {
@@ -117,7 +126,27 @@ func (m *Manager) isSoloMode() bool {
 	return m.peerManager.GetPeerCount() == 0
 }
 
-func seedNodesConfigured() bool {
+// SetSeedNodesConfigured records whether the node has seed/bootstrap peers in config.
+func (m *Manager) SetSeedNodesConfigured(v bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.seedNodesSet = v
+}
+
+// SetAutoRegisterValidators controls whether all connected peers become validators.
+func (m *Manager) SetAutoRegisterValidators(v bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.autoRegister = v
+}
+
+func (m *Manager) isAutoRegister() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.autoRegister
+}
+
+func SeedNodesConfigured() bool {
 	v := strings.TrimSpace(os.Getenv("SEED_NODES"))
 	return v != ""
 }
@@ -213,8 +242,8 @@ func (m *Manager) ProposeBlock(b *block.Block) error {
 	m.putBlock(b.Hash, b)
 
 	m.mu.Lock()
-	m.sequenceID++
-	seqID := m.sequenceID
+	seqID := int64(b.Head.Height)
+	m.sequenceID = seqID
 	viewID := m.currentView
 	m.mu.Unlock()
 
@@ -572,6 +601,13 @@ func (m *Manager) handleCommitQuorum(blockHash common.Hash, height int) {
 
 	// Add to chain if available.
 	if m.serviceProvider != nil {
+		if existing := m.serviceProvider.GetBlockByHeight(b.Head.Height); existing != nil && existing.Hash == b.Hash {
+			// Block already applied (e.g. via pubsub/sync before commit quorum).
+			m.deleteBlock(blockHash)
+			metrics.SetPrepareVotes(0)
+			metrics.SetCommitVotes(0)
+			return
+		}
 		if existing := m.serviceProvider.GetBlockByHeight(b.Head.Height); existing != nil && existing.Hash != b.Hash {
 			if m.forkCompeting != nil {
 				m.forkCompeting.OnCompetingBlock(existing, b, peer.ID("consensus"))
@@ -703,17 +739,6 @@ func (m *Manager) signVotingMessage(msg *VotingMessage) error {
 		return err
 	}
 	msg.Signature = sig
-
-	if privKey, pubKey, err := storage.GetKeys(); err == nil && privKey != nil && pubKey != nil {
-		fmt.Printf("Get keys: \t%s\r\n\t%s\r\n", privKey.B58Serialize(), pubKey.B58Serialize())
-	}
-	if msg.Type == message.MTPrePrepare {
-		fmt.Printf("Block header: Node: \t%+s\r\n", msg.Block.Head.Node)
-	}
-	fmt.Printf("Voter ID: \t%s\r\n", msg.VoterID)
-	fmt.Printf("Voter Address: \t%s\r\n", msg.VoterAddr)
-	fmt.Printf("Message signature: \t%x\r\n", msg.Signature)
-	// fmt.Printf("Block header: Node: \t%+s\r\n", msg.Block.Head.Node)
 	return nil
 }
 
@@ -807,6 +832,24 @@ func (m *Manager) GetValidatorCount() int {
 // GetQuorum returns the required quorum size
 func (m *Manager) GetQuorum() int {
 	return m.voting.GetValidatorSet().Quorum()
+}
+
+// IsProposerForHeight reports whether the local node is the deterministic
+// block proposer for the given height in the current view.
+func (m *Manager) IsProposerForHeight(height int) bool {
+	if m.isSoloMode() {
+		return true
+	}
+	validators := m.voting.GetValidatorSet().GetValidators()
+	if len(validators) <= 1 {
+		return true
+	}
+	sort.Slice(validators, func(i, j int) bool { return validators[i] < validators[j] })
+	m.mu.RLock()
+	view := m.currentView
+	m.mu.RUnlock()
+	idx := int((uint64(height) + uint64(view)) % uint64(len(validators)))
+	return validators[idx] == m.host.ID()
 }
 
 // GetCurrentView returns the current view ID
@@ -935,8 +978,9 @@ func (m *Manager) MonitorValidators() {
 		case <-m.ctx.Done():
 			return
 		case <-ticker.C:
-			// Update validator set based on connected peers
-			m.AutoRegisterValidators()
+			if m.isAutoRegister() {
+				m.AutoRegisterValidators()
+			}
 		}
 	}
 }

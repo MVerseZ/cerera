@@ -191,11 +191,11 @@ func (rs *RoundState) IsValidatorInRound(peerID peer.ID) bool {
 }
 
 func quorumForN(n int) int {
-	if n == 0 {
+	if n <= 0 {
 		return 0
 	}
 	f := (n - 1) / 3
-	return 2*f + 1
+	return n - f
 }
 
 // SetState sets the consensus state
@@ -283,13 +283,7 @@ func (vs *ValidatorSet) Size() int {
 	return len(vs.validators)
 }
 
-// Quorum returns the quorum size (2f + 1 where f = (n-1)/3)
+// Quorum returns the BFT quorum size (n - f where f = (n-1)/3)
 func (vs *ValidatorSet) Quorum() int {
-	return vs.Size() - 1
-	// n := vs.Size()
-	// if n == 0 {
-	// 	return 0
-	// }
-	// f := (n - 1) / 3
-	// return 2*f + 1
+	return quorumForN(vs.Size())
 }

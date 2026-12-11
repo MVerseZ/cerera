@@ -61,7 +61,8 @@ type Ice struct {
 	cancel          context.CancelFunc
 
 	// Dev-mode: treat connected peers as validators.
-	devValidators bool
+	devValidators    bool
+	staticValidators map[peer.ID]bool
 
 	eventsPublisher events.Publisher
 	txSubmitter     func(*types.GTransaction) error
@@ -91,7 +92,8 @@ func Start(cfg *config.Config, ctx context.Context, port string) (*Ice, error) {
 		ctx:    ctx,
 		cancel: cancel,
 	}
-	ice.devValidators = envBool("ICE_DEV_VALIDATORS", true)
+	ice.devValidators = envBool("ICE_DEV_VALIDATORS", false)
+	ice.staticValidators = staticValidatorsFromEnv()
 
 	// Create libp2p host
 	h, err := NewHost(ctx, cfg, port)
@@ -164,8 +166,7 @@ func Start(cfg *config.Config, ctx context.Context, port string) (*Ice, error) {
 	}
 
 	// Setup peer callbacks
-	ice.PeerManager.SetOnPeerConnected(ice.onPeerConnected)
-	ice.PeerManager.SetOnPeerDisconnected(ice.onPeerDisconnected)
+	ice.wirePeerCallbacks()
 
 	// NOTE: PubSub callbacks and consensus wiring are now expected to be
 	// configured by higher-level node logic (e.g. gigea) via the
@@ -210,9 +211,22 @@ func (ice *Ice) SetServiceProvider(provider *service.ServiceProvider) {
 			provider,
 		)
 		newConsensus.SetBroadcastFunc(ice.broadcastConsensusMsg)
+		newConsensus.SetSeedNodesConfigured(len(ice.cfg.NetCfg.SeedNodes) > 0 || len(ice.cfg.NetCfg.BootstrapNodes) > 0 || consensus.SeedNodesConfigured())
+		newConsensus.SetAutoRegisterValidators(ice.devValidators)
 		ice.Consensus = newConsensus
 		if pub != nil {
 			newConsensus.SetEventPublisher(pub)
+		}
+	}
+
+	if !ice.devValidators {
+		if !ice.Consensus.IsValidator(ice.Host.ID()) {
+			ice.Consensus.AddValidator(ice.Host.ID())
+		}
+		for _, pid := range ice.PeerManager.GetPeerIDs() {
+			if ice.isStaticValidator(pid) {
+				ice.Consensus.AddValidator(pid)
+			}
 		}
 	}
 
@@ -296,24 +310,49 @@ func (ice *Ice) onPeerConnected(peerID peer.ID) {
 		ice.SyncManager.HandleNewPeer(peerID)
 	}
 
-	// Auto-register as validator (dev-mode)
-	if ice.devValidators && ice.Consensus != nil {
-		// Only register peers that are marked as ready by the sync layer.
-		peerInfo := ice.PeerManager.GetPeer(peerID)
-		if peerInfo != nil && peerInfo.IsReady {
-			ice.Consensus.AddValidator(peerID)
-			metrics.SetValidatorCount(ice.Consensus.GetValidatorCount())
-			iceLogger().Infow("[ICE] Peer registered as validator (ready)",
-				"peerID", peerID,
-				"validatorCount", ice.Consensus.GetValidatorCount(),
-				"quorum", ice.Consensus.GetQuorum(),
-			)
-		} else {
-			iceLogger().Infow("[ICE] Peer not registered as validator: not ready",
-				"peerID", peerID,
-			)
-		}
+	if ice.Consensus == nil {
+		return
 	}
+	if !ice.devValidators && !ice.isStaticValidator(peerID) {
+		return
+	}
+	peerInfo := ice.PeerManager.GetPeer(peerID)
+	if peerInfo != nil && peerInfo.IsReady {
+		ice.Consensus.AddValidator(peerID)
+		metrics.SetValidatorCount(ice.Consensus.GetValidatorCount())
+		iceLogger().Infow("[ICE] Peer registered as validator (ready)",
+			"peerID", peerID,
+			"validatorCount", ice.Consensus.GetValidatorCount(),
+			"quorum", ice.Consensus.GetQuorum(),
+		)
+	}
+}
+
+func (ice *Ice) wirePeerCallbacks() {
+	ice.PeerManager.SetOnPeerConnected(ice.onPeerConnected)
+	ice.PeerManager.SetOnPeerDisconnected(ice.onPeerDisconnected)
+	ice.PeerManager.SetOnPeerReady(ice.onPeerReady)
+}
+
+func (ice *Ice) onPeerReady(peerID peer.ID, ready bool) {
+	if ice.Consensus == nil {
+		return
+	}
+	if !ice.devValidators && !ice.isStaticValidator(peerID) {
+		return
+	}
+	if ready {
+		ice.Consensus.AddValidator(peerID)
+	} else {
+		ice.Consensus.RemoveValidator(peerID)
+	}
+	metrics.SetValidatorCount(ice.Consensus.GetValidatorCount())
+	iceLogger().Infow("[ICE] Peer validator readiness updated",
+		"peerID", peerID,
+		"ready", ready,
+		"validatorCount", ice.Consensus.GetValidatorCount(),
+		"quorum", ice.Consensus.GetQuorum(),
+	)
 }
 
 // onPeerDisconnected handles peer disconnections
@@ -324,8 +363,7 @@ func (ice *Ice) onPeerDisconnected(peerID peer.ID) {
 	)
 	metrics.RecordPeerDisconnected()
 
-	// Remove from validators (dev-mode)
-	if ice.devValidators && ice.Consensus != nil {
+	if ice.Consensus != nil && (ice.devValidators || ice.isStaticValidator(peerID)) {
 		ice.Consensus.RemoveValidator(peerID)
 		metrics.SetValidatorCount(ice.Consensus.GetValidatorCount())
 		iceLogger().Infow("[ICE] Peer removed from validators",
@@ -334,6 +372,29 @@ func (ice *Ice) onPeerDisconnected(peerID peer.ID) {
 			"quorum", ice.Consensus.GetQuorum(),
 		)
 	}
+}
+
+func (ice *Ice) isStaticValidator(peerID peer.ID) bool {
+	ice.mu.RLock()
+	defer ice.mu.RUnlock()
+	return ice.staticValidators[peerID]
+}
+
+func staticValidatorsFromEnv() map[peer.ID]bool {
+	out := make(map[peer.ID]bool)
+	for _, part := range strings.Split(os.Getenv("ICE_VALIDATORS"), ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		pid, err := peer.Decode(part)
+		if err != nil {
+			iceLogger().Warnw("Invalid peer ID in ICE_VALIDATORS", "value", part, "error", err)
+			continue
+		}
+		out[pid] = true
+	}
+	return out
 }
 
 func envBool(key string, defaultValue bool) bool {
@@ -470,6 +531,24 @@ func (ice *Ice) ProposeBlock(b *block.Block) error {
 		return ice.Consensus.ProposeBlock(b)
 	}
 	return fmt.Errorf("consensus not initialized")
+}
+
+// ShouldMine reports whether the local node should run PoW for the given height.
+func (ice *Ice) ShouldMine(height int) bool {
+	if ice.Consensus == nil {
+		return true
+	}
+	if ice.PeerManager != nil {
+		for _, pid := range ice.PeerManager.GetPeerIDs() {
+			if !ice.Consensus.IsValidator(pid) {
+				return false
+			}
+		}
+	}
+	if !ice.devValidators {
+		return true
+	}
+	return ice.Consensus.IsProposerForHeight(height)
 }
 
 // GetPeerCount returns the number of connected peers

@@ -19,7 +19,9 @@ import (
 var vaultAccountEncMagic = []byte{'C', 'R', 'V', 1}
 
 func isContractOrStorageKey(key []byte) bool {
-	return bytes.HasPrefix(key, []byte("code:")) || bytes.HasPrefix(key, []byte("storage:"))
+	return bytes.HasPrefix(key, []byte("code:")) ||
+		bytes.HasPrefix(key, []byte("storage:")) ||
+		bytes.HasPrefix(key, []byte("meta:"))
 }
 
 func deriveVaultAccountEncKey() []byte {

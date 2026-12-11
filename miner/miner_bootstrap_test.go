@@ -5,6 +5,7 @@ import (
 
 	"github.com/cerera/config"
 	"github.com/cerera/core/block"
+	"github.com/cerera/core/chain"
 )
 
 type mockPeerPublisher struct {
@@ -74,5 +75,41 @@ func TestShouldWaitForPeers_NoConfiguredPeers(t *testing.T) {
 	}
 	if m.shouldWaitForPeers() {
 		t.Fatal("should not wait when no bootstrap peers configured")
+	}
+}
+
+type gatedPublisher struct {
+	mockPeerPublisher
+	allowed bool
+}
+
+func (g *gatedPublisher) ShouldMine(_ int) bool { return g.allowed }
+
+func TestTryStartMiningWaitsWhenNotProposer(t *testing.T) {
+	bc, err := chain.Mold(testMinerConfig())
+	if err != nil {
+		t.Fatalf("Mold: %v", err)
+	}
+	defer bc.Stop()
+
+	m := &miner{
+		mining:    true,
+		worker:    NewWorker(),
+		config:    &config.Config{},
+		chain:     bc,
+		publisher: &gatedPublisher{allowed: false},
+	}
+	defer m.worker.Stop()
+
+	if !m.shouldWaitForPeers() {
+		t.Fatal("miner must wait when local node is not the elected proposer")
+	}
+	if m.tryStartMiningAfterPeerWait() {
+		t.Fatal("tryStartMiningAfterPeerWait must not start PoW when not proposer")
+	}
+
+	m.publisher.(*gatedPublisher).allowed = true
+	if m.shouldWaitForPeers() {
+		t.Fatal("elected proposer should not wait")
 	}
 }

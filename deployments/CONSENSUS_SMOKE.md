@@ -72,7 +72,8 @@ PYTHONIOENCODING=utf-8 python tests/check_1node.py
 
 ## Notes
 
-- To disable dev validator behavior (connected peers == validators), set `ICE_DEV_VALIDATORS=0`.
+- `ICE_DEV_VALIDATORS` defaults to `0` (disabled) for bare-metal nodes; dev compose files set `ICE_DEV_VALIDATORS=1` explicitly so connected ready peers become validators.
+- For a permissioned validator set without dev mode, set `ICE_VALIDATORS` to a comma-separated list of libp2p peer IDs. Block proposers are elected deterministically per `(height, view)`.
 - Quorum is computed from the **validator snapshot at round start**, so peers connecting/disconnecting mid-round won't change the required quorum.
 - To (re)apply `ICE_DEV_VALIDATORS=1` across compose files idempotently: `python tests/update_compose_env.py`
 

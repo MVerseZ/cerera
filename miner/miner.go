@@ -92,6 +92,30 @@ type HeightLockChecker interface {
 	GetLockedHeight() int
 }
 
+// MiningGate optionally implemented by BlockPublisher (e.g. icenet.Ice) to
+// restrict PoW to the elected proposer for the next block height.
+type MiningGate interface {
+	ShouldMine(height int) bool
+}
+
+func (m *miner) canMineNextBlock() bool {
+	gate, ok := m.publisher.(MiningGate)
+	if !ok || m.chain == nil || m.chain.GetLatestBlock() == nil {
+		return true
+	}
+	return gate.ShouldMine(m.chain.GetLatestBlock().Head.Height + 1)
+}
+
+func (m *miner) computeTask(worker *Worker, task *Task) {
+	if worker == nil || task == nil {
+		return
+	}
+	if !m.canMineNextBlock() {
+		return
+	}
+	worker.Compute(task)
+}
+
 type miner struct {
 	mu         sync.Mutex
 	stopOnce   sync.Once
@@ -321,9 +345,7 @@ func (m *miner) onChainHeadUpdated(finalized *block.Block) {
 	task := m.newTask(txs)
 	worker := m.worker
 	m.mu.Unlock()
-	if worker != nil && task != nil {
-		worker.Compute(task)
-	}
+	m.computeTask(worker, task)
 }
 
 func (m *miner) handleResult(data Result) {
@@ -370,22 +392,14 @@ func (m *miner) handleResult(data Result) {
 		}
 		if err := publisher.ProposeBlock(data.Value); err != nil {
 			minerLogger().Errorw("[MINER] failed to propose block", "error", err)
-			m.mu.Lock()
-			if m.mining && m.worker != nil {
-				current := m.worker.GetCurrentTask()
-				var txs []*types.GTransaction
-				if current != nil {
-					txs = current.txs
+			go func() {
+				select {
+				case <-m.stopChan:
+					return
+				case <-time.After(3 * time.Second):
+					m.waitForPeersAndMine()
 				}
-				task := m.newTask(txs)
-				worker := m.worker
-				m.mu.Unlock()
-				if worker != nil && task != nil {
-					worker.Compute(task)
-				}
-			} else {
-				m.mu.Unlock()
-			}
+			}()
 			return
 		}
 		minerLogger().Infow("[MINER] block proposed for consensus",
@@ -539,17 +553,15 @@ func (m *miner) clearProcessedTransactions(txs []types.GTransaction) {
 }
 
 func (m *miner) shouldWaitForPeers() bool {
-	if !m.hasConfiguredBootstrapPeers() {
-		return false
+	if m.hasConfiguredBootstrapPeers() {
+		pc, ok := m.publisher.(PeerCounter)
+		if ok && pc.GetPeerCount() == 0 {
+			if bs, ok := m.publisher.(PeerBootstrapStatus); !ok || !bs.BootstrapConnectFailed() {
+				return true
+			}
+		}
 	}
-	pc, ok := m.publisher.(PeerCounter)
-	if !ok || pc.GetPeerCount() > 0 {
-		return false
-	}
-	if bs, ok := m.publisher.(PeerBootstrapStatus); ok && bs.BootstrapConnectFailed() {
-		return false
-	}
-	return true
+	return !m.canMineNextBlock()
 }
 
 func (m *miner) hasConfiguredBootstrapPeers() bool {
@@ -593,25 +605,14 @@ func (m *miner) tryStartMiningAfterPeerWait() bool {
 		return true
 	}
 
-	if pc, ok := m.publisher.(PeerCounter); ok && pc.GetPeerCount() > 0 {
-		minerLogger().Infow("[MINER] peers connected, starting mining")
-		m.worker.Compute(m.newTask(nil))
-		return true
+	if m.shouldWaitForPeers() {
+		minerLogger().Infow("[MINER] waiting for peers or proposer turn before mining")
+		return false
 	}
 
-	if bs, ok := m.publisher.(PeerBootstrapStatus); ok && bs.BootstrapConnectFailed() {
-		minerLogger().Warnw("[MINER] bootstrap peers unavailable, starting solo mining")
-		m.worker.Compute(m.newTask(nil))
-		return true
-	}
-
-	if !m.shouldWaitForPeers() {
-		m.worker.Compute(m.newTask(nil))
-		return true
-	}
-
-	minerLogger().Infow("[MINER] waiting for peers before mining")
-	return false
+	minerLogger().Infow("[MINER] starting mining")
+	m.worker.Compute(m.newTask(nil))
+	return true
 }
 
 func (m *miner) ServiceName() string {

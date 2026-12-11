@@ -209,6 +209,8 @@ func (vm *VotingManager) StartRound(b *block.Block, viewID, seqID int64) error {
 	}
 
 	vm.currentRound = NewRoundState(b.Hash, b.Head.Height, viewID, seqID, VoteTimeout, vm.validatorSet.GetValidators())
+	vm.currentRound.SetState(StatePrepare)
+	vm.addLocalVoteLocked(message.MTPrepare, vm.currentRound)
 	vm.applyPendingVotesLocked(RoundKey{Height: b.Head.Height, ViewID: viewID, SequenceID: seqID})
 
 	validatorSnapshot := vm.validatorSet.GetValidators()
@@ -222,7 +224,6 @@ func (vm *VotingManager) StartRound(b *block.Block, viewID, seqID int64) error {
 		"validators", validatorSnapshot,
 	)
 
-	// Send pre-prepare message
 	msg := NewVotingMessage(
 		message.MTPrePrepare,
 		b.Hash,
@@ -239,9 +240,94 @@ func (vm *VotingManager) StartRound(b *block.Block, viewID, seqID int64) error {
 		if err := vm.broadcastVote(msg); err != nil {
 			consensusLogger().Warnw("Failed to broadcast pre-prepare", "error", err)
 		}
+		prepareMsg := NewVotingMessage(
+			message.MTPrepare,
+			b.Hash,
+			b.Head.Height,
+			viewID,
+			seqID,
+			vm.localPeerID,
+			vm.localPeerAddr,
+			VoteApprove,
+		)
+		if err := vm.broadcastVote(prepareMsg); err != nil {
+			consensusLogger().Warnw("Failed to broadcast prepare", "error", err)
+		}
 	}
 
+	vm.advanceRoundLocked()
 	return nil
+}
+
+func (vm *VotingManager) addLocalVoteLocked(msgType message.MType, round *RoundState) {
+	if round == nil || !round.IsValidatorInRound(vm.localPeerID) {
+		return
+	}
+	vote := &Vote{
+		BlockHash:   round.BlockHash,
+		BlockHeight: round.BlockHeight,
+		ViewID:      round.ViewID,
+		SequenceID:  round.SequenceID,
+		VoterID:     vm.localPeerID,
+		VoteType:    VoteApprove,
+		Timestamp:   time.Now(),
+	}
+	if msgType == message.MTPrepare {
+		round.AddPrepareVote(vote)
+	} else if msgType == message.MTCommit {
+		round.AddCommitVote(vote)
+	}
+}
+
+// advanceRoundLocked moves the active round through prepare and commit phases
+// once quorum is reached, counting the local validator's own votes.
+// Caller must hold vm.mu (write).
+func (vm *VotingManager) advanceRoundLocked() {
+	if vm.currentRound == nil {
+		return
+	}
+	round := vm.currentRound
+	if round.GetState() == StatePrepare && round.HasPrepareQuorum() {
+		round.SetState(StateCommit)
+		consensusLogger().Infow("[CONSENSUS] Prepare quorum reached - moving to commit phase",
+			"blockHash", round.BlockHash,
+			"height", round.BlockHeight,
+			"prepareVotes", round.GetPrepareVoteCount(),
+			"quorum", round.Quorum,
+		)
+		if vm.onPrepareQuorum != nil {
+			go vm.onPrepareQuorum(round.BlockHash, round.BlockHeight)
+		}
+		vm.addLocalVoteLocked(message.MTCommit, round)
+		commitMsg := NewVotingMessage(
+			message.MTCommit,
+			round.BlockHash,
+			round.BlockHeight,
+			round.ViewID,
+			round.SequenceID,
+			vm.localPeerID,
+			vm.localPeerAddr,
+			VoteApprove,
+		)
+		if vm.broadcastVote != nil {
+			if err := vm.broadcastVote(commitMsg); err != nil {
+				consensusLogger().Warnw("Failed to broadcast commit", "error", err)
+			}
+		}
+	}
+	if vm.currentRound != nil && round.GetState() == StateCommit && round.HasCommitQuorum() {
+		round.SetState(StateFinalized)
+		consensusLogger().Infow("[CONSENSUS] Commit quorum reached - block finalized",
+			"blockHash", round.BlockHash,
+			"height", round.BlockHeight,
+			"commitVotes", round.GetCommitVoteCount(),
+			"quorum", round.Quorum,
+		)
+		if vm.onCommitQuorum != nil {
+			go vm.onCommitQuorum(round.BlockHash, round.BlockHeight)
+		}
+		vm.currentRound = nil
+	}
 }
 
 // HandlePrePrepare handles a pre-prepare message
@@ -266,8 +352,12 @@ func (vm *VotingManager) HandlePrePrepare(msg *VotingMessage, from peer.ID) erro
 
 	key := RoundKey{Height: msg.BlockHeight, ViewID: msg.ViewID, SequenceID: msg.SequenceID}
 
-	// Create round if none / expired
-	if vm.currentRound == nil || vm.currentRound.IsExpired() {
+	// Create round if none, expired, or superseded by a newer view/sequence at the same height.
+	superseded := vm.currentRound != nil &&
+		msg.BlockHeight == vm.currentRound.BlockHeight &&
+		(msg.ViewID > vm.currentRound.ViewID ||
+			(msg.ViewID == vm.currentRound.ViewID && msg.SequenceID > vm.currentRound.SequenceID))
+	if vm.currentRound == nil || vm.currentRound.IsExpired() || superseded {
 		vm.currentRound = NewRoundState(msg.BlockHash, msg.BlockHeight, msg.ViewID, msg.SequenceID, VoteTimeout, vm.validatorSet.GetValidators())
 		vm.applyPendingVotesLocked(key)
 	} else {
@@ -300,10 +390,10 @@ func (vm *VotingManager) HandlePrePrepare(msg *VotingMessage, from peer.ID) erro
 		}
 	}
 
-	// Move to prepare phase
+	// Move to prepare phase and count our own vote (GossipSub does not echo to self).
 	vm.currentRound.SetState(StatePrepare)
+	vm.addLocalVoteLocked(message.MTPrepare, vm.currentRound)
 
-	// Send prepare vote
 	prepareMsg := NewVotingMessage(
 		message.MTPrepare,
 		msg.BlockHash,
@@ -321,6 +411,7 @@ func (vm *VotingManager) HandlePrePrepare(msg *VotingMessage, from peer.ID) erro
 		}
 	}
 
+	vm.advanceRoundLocked()
 	return nil
 }
 
@@ -383,54 +474,18 @@ func (vm *VotingManager) HandlePrepare(msg *VotingMessage, from peer.ID) error {
 	}
 
 	vm.currentRound.AddPrepareVote(vote)
+	vm.addLocalVoteLocked(message.MTPrepare, vm.currentRound)
 
-	// Check for quorum
-	quorum := vm.currentRound.Quorum
-	prepareCount := vm.currentRound.GetPrepareVoteCount()
 	consensusLogger().Debugw("[CONSENSUS] Prepare vote received",
 		"from", from,
 		"blockHash", msg.BlockHash,
 		"height", msg.BlockHeight,
-		"prepareVotes", prepareCount,
-		"quorum", quorum,
+		"prepareVotes", vm.currentRound.GetPrepareVoteCount(),
+		"quorum", vm.currentRound.Quorum,
 		"state", vm.currentRound.GetState(),
 	)
 
-	if vm.currentRound.HasPrepareQuorum() && vm.currentRound.GetState() == StatePrepare {
-		// Move to commit phase
-		vm.currentRound.SetState(StateCommit)
-
-		consensusLogger().Infow("[CONSENSUS] Prepare quorum reached - moving to commit phase",
-			"blockHash", msg.BlockHash,
-			"height", msg.BlockHeight,
-			"prepareVotes", prepareCount,
-			"quorum", quorum,
-		)
-
-		// Notify callback
-		if vm.onPrepareQuorum != nil {
-			go vm.onPrepareQuorum(msg.BlockHash, msg.BlockHeight)
-		}
-
-		// Send commit vote
-		commitMsg := NewVotingMessage(
-			message.MTCommit,
-			msg.BlockHash,
-			msg.BlockHeight,
-			msg.ViewID,
-			msg.SequenceID,
-			vm.localPeerID,
-			vm.localPeerAddr,
-			VoteApprove,
-		)
-
-		if vm.broadcastVote != nil {
-			if err := vm.broadcastVote(commitMsg); err != nil {
-				consensusLogger().Warnw("Failed to broadcast commit", "error", err)
-			}
-		}
-	}
-
+	vm.advanceRoundLocked()
 	return nil
 }
 
@@ -494,38 +549,16 @@ func (vm *VotingManager) HandleCommit(msg *VotingMessage, from peer.ID) error {
 
 	vm.currentRound.AddCommitVote(vote)
 
-	// Check for quorum
-	quorum := vm.currentRound.Quorum
-	commitCount := vm.currentRound.GetCommitVoteCount()
 	consensusLogger().Debugw("[CONSENSUS] Commit vote received",
 		"from", from,
 		"blockHash", msg.BlockHash,
 		"height", msg.BlockHeight,
-		"commitVotes", commitCount,
-		"quorum", quorum,
+		"commitVotes", vm.currentRound.GetCommitVoteCount(),
+		"quorum", vm.currentRound.Quorum,
 		"state", vm.currentRound.GetState(),
 	)
 
-	if vm.currentRound.HasCommitQuorum() && vm.currentRound.GetState() == StateCommit {
-		// Finalize
-		vm.currentRound.SetState(StateFinalized)
-
-		consensusLogger().Infow("[CONSENSUS] Commit quorum reached - block finalized",
-			"blockHash", msg.BlockHash,
-			"height", msg.BlockHeight,
-			"commitVotes", commitCount,
-			"quorum", quorum,
-		)
-
-		// Notify callback
-		if vm.onCommitQuorum != nil {
-			go vm.onCommitQuorum(msg.BlockHash, msg.BlockHeight)
-		}
-
-		// Clear current round
-		vm.currentRound = nil
-	}
-
+	vm.advanceRoundLocked()
 	return nil
 }
 

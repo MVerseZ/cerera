@@ -315,7 +315,8 @@ func NewD5Vault(ctx context.Context, cfg *config.Config) (Vault, error) {
 	return v, nil
 }
 
-// OpenNodeVault opens the production vault and snapshots baseline state for chain replay.
+// OpenNodeVault opens the production vault and restores the pre-chain baseline
+// snapshot used for deterministic state-root replay across restarts.
 func OpenNodeVault(ctx context.Context, cfg *config.Config) (*D5Vault, error) {
 	vi, err := NewD5Vault(ctx, cfg)
 	if err != nil {
@@ -325,7 +326,24 @@ func OpenNodeVault(ctx context.Context, cfg *config.Config) (*D5Vault, error) {
 	if !ok {
 		return nil, fmt.Errorf("vault: unexpected implementation %T", vi)
 	}
+	if v.inMem || v.db == nil {
+		v.SaveBaseline()
+		return v, nil
+	}
+	snap, err := v.loadBaseline()
+	if err != nil {
+		_ = v.Close()
+		return nil, fmt.Errorf("load vault baseline: %w", err)
+	}
+	if snap != nil {
+		v.baselineSnapshot = snap
+		return v, nil
+	}
 	v.SaveBaseline()
+	if err := v.persistBaseline(v.baselineSnapshot); err != nil {
+		_ = v.Close()
+		return nil, fmt.Errorf("persist vault baseline: %w", err)
+	}
 	return v, nil
 }
 

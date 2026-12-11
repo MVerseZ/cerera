@@ -64,6 +64,7 @@ type Manager struct {
 	// Callbacks
 	onPeerConnected    func(peer.ID)
 	onPeerDisconnected func(peer.ID)
+	onPeerReady        func(peer.ID, bool)
 }
 
 // NewManager creates a new peer manager
@@ -232,21 +233,27 @@ func (m *Manager) cleanup() {
 
 // MarkPeerReady marks a peer as ready or not ready based on compatibility checks.
 func (m *Manager) MarkPeerReady(peerID peer.ID, isReady bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	var cb func(peer.ID, bool)
+	changed := false
 
+	m.mu.Lock()
 	if info, exists := m.peers[peerID]; exists {
 		prev := info.IsReady
 		info.IsReady = isReady
-
-		// Update readiness metric if state changed.
 		if prev != isReady {
 			delta := 1.0
 			if !isReady {
 				delta = -1.0
 			}
 			metrics.PeersReady.Add(delta)
+			changed = true
+			cb = m.onPeerReady
 		}
+	}
+	m.mu.Unlock()
+
+	if changed && cb != nil {
+		cb(peerID, isReady)
 	}
 }
 
@@ -420,6 +427,13 @@ func (m *Manager) SetOnPeerConnected(callback func(peer.ID)) {
 // SetOnPeerDisconnected sets the callback for peer disconnections
 func (m *Manager) SetOnPeerDisconnected(callback func(peer.ID)) {
 	m.onPeerDisconnected = callback
+}
+
+// SetOnPeerReady sets the callback invoked when a peer's sync readiness changes.
+func (m *Manager) SetOnPeerReady(callback func(peer.ID, bool)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onPeerReady = callback
 }
 
 // NeedMorePeers returns true if the peer count is below minimum
