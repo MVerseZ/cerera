@@ -696,6 +696,7 @@ func (m *Manager) handleCommitQuorum(blockHash common.Hash, height int) {
 }
 
 func (m *Manager) handleRoundTimeout(key RoundKey, blockHash common.Hash) {
+	m.deleteBlock(blockHash)
 	metrics.RecordConsensusRoundFailed()
 	consensusLogger().Warnw("[CONSENSUS] Round timeout - initiating view change",
 		"blockHash", blockHash,
@@ -1050,13 +1051,30 @@ func (m *Manager) MonitorValidators() {
 	}
 }
 
+const MaxCachedBlocks = 256
+
 func (m *Manager) putBlock(hash common.Hash, b *block.Block) {
 	if b == nil {
 		return
 	}
 	m.blocksMu.Lock()
+	defer m.blocksMu.Unlock()
+	if _, exists := m.blocks[hash]; !exists && len(m.blocks) >= MaxCachedBlocks {
+		var oldestHash common.Hash
+		oldestHeight := -1
+		for h, blk := range m.blocks {
+			if blk == nil || blk.Head == nil {
+				oldestHash = h
+				break
+			}
+			if oldestHeight == -1 || blk.Head.Height < oldestHeight {
+				oldestHeight = blk.Head.Height
+				oldestHash = h
+			}
+		}
+		delete(m.blocks, oldestHash)
+	}
 	m.blocks[hash] = b
-	m.blocksMu.Unlock()
 }
 
 func (m *Manager) getBlock(hash common.Hash) *block.Block {

@@ -1,7 +1,10 @@
 package chain
 
 import (
+	"bytes"
 	"encoding/json"
+	"github.com/cerera/core/types"
+	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
@@ -134,4 +137,46 @@ func mustJSON(t *testing.T, b *block.Block) []byte {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+func TestChainFileLargeBlockAndCorruption(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "chain.dat")
+	gen := testBlock(0, "genesis")
+	largeBlock := testBlock(1, "big")
+	largeBlock.Transactions = []types.GTransaction{*types.NewCoinBaseTransaction(1, types.HexToAddress("0x1"), big.NewInt(1), 0, big.NewInt(0), bytes.Repeat([]byte("x"), 128*1024))}
+	next := testBlock(2, "next")
+
+	InitChainVaultWithPath(gen, path)
+	if err := SaveToVaultWithPath(*largeBlock, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveToVaultWithPath(*next, path); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := SyncVaultWithPath(path)
+	if err != nil || len(loaded) != 3 {
+		t.Fatalf("expected 3 blocks including >64KB block, got %d (err=%v)", len(loaded), err)
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.Split(bytes.TrimRight(raw, "\n"), []byte("\n"))
+	corruptedMid := bytes.Join([][]byte{lines[0], []byte("{broken-json"), lines[1], lines[2]}, []byte("\n"))
+	if err := os.WriteFile(path, corruptedMid, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SyncVaultWithPath(path); err == nil {
+		t.Fatal("expected error when a mid-chain line is corrupted")
+	}
+
+	corruptedTail := append(raw, []byte("{partial-tail")...)
+	if err := os.WriteFile(path, corruptedTail, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, err := SyncVaultWithPath(path); err != nil || len(loaded) != 3 {
+		t.Fatalf("expected torn tail write to be tolerated, got %d (err=%v)", len(loaded), err)
+	}
 }

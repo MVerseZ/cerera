@@ -18,7 +18,9 @@ const (
 	// VoteTimeout is the timeout for a voting round
 	VoteTimeout = 30 * time.Second
 	// MaxPendingVotes is the maximum number of pending votes to keep
-	MaxPendingVotes = 1000
+	MaxPendingVotes      = 1000
+	MaxPendingVoteRounds = 256
+	MaxVotesPerRound     = 128
 	// CleanupInterval controls how often we check for round expiry.
 	CleanupInterval = 5 * time.Second
 )
@@ -90,8 +92,8 @@ type VotingManager struct {
 	cancel              context.CancelFunc
 	validatorSet        *ValidatorSet
 	currentRound        *RoundState
-	pendingPrepareVotes map[RoundKey][]*Vote
-	pendingCommitVotes  map[RoundKey][]*Vote
+	pendingPrepareVotes map[RoundKey]map[peer.ID]*Vote
+	pendingCommitVotes  map[RoundKey]map[peer.ID]*Vote
 	localPeerID         peer.ID
 	localPeerAddr       types.Address
 
@@ -110,8 +112,8 @@ func NewVotingManager(ctx context.Context, localPeerID peer.ID, localPeerAddr ty
 		ctx:                 ctx,
 		cancel:              cancel,
 		validatorSet:        NewValidatorSet(),
-		pendingPrepareVotes: make(map[RoundKey][]*Vote),
-		pendingCommitVotes:  make(map[RoundKey][]*Vote),
+		pendingPrepareVotes: make(map[RoundKey]map[peer.ID]*Vote),
+		pendingCommitVotes:  make(map[RoundKey]map[peer.ID]*Vote),
 		localPeerID:         localPeerID,
 		localPeerAddr:       localPeerAddr,
 	}
@@ -562,12 +564,33 @@ func (vm *VotingManager) HandleCommit(msg *VotingMessage, from peer.ID) error {
 	return nil
 }
 
+func addPendingVoteLocked(m map[RoundKey]map[peer.ID]*Vote, key RoundKey, vote *Vote, otherLen int) {
+	if _, exists := m[key]; !exists && len(m)+otherLen >= MaxPendingVoteRounds {
+		return
+	}
+	byVoter := m[key]
+	if byVoter == nil {
+		byVoter = make(map[peer.ID]*Vote)
+		m[key] = byVoter
+	}
+	if _, exists := byVoter[vote.VoterID]; !exists && len(byVoter) >= MaxVotesPerRound {
+		return
+	}
+	byVoter[vote.VoterID] = vote
+}
+
 func (vm *VotingManager) addPendingPrepareVote(key RoundKey, vote *Vote) {
-	vm.pendingPrepareVotes[key] = append(vm.pendingPrepareVotes[key], vote)
+	if !vm.validatorSet.IsValidator(vote.VoterID) {
+		return
+	}
+	addPendingVoteLocked(vm.pendingPrepareVotes, key, vote, len(vm.pendingCommitVotes))
 }
 
 func (vm *VotingManager) addPendingCommitVote(key RoundKey, vote *Vote) {
-	vm.pendingCommitVotes[key] = append(vm.pendingCommitVotes[key], vote)
+	if !vm.validatorSet.IsValidator(vote.VoterID) {
+		return
+	}
+	addPendingVoteLocked(vm.pendingCommitVotes, key, vote, len(vm.pendingPrepareVotes))
 }
 
 // applyPendingVotesLocked applies pending votes to the current round.
@@ -582,7 +605,6 @@ func (vm *VotingManager) applyPendingVotesLocked(key RoundKey) {
 
 	if votes, ok := vm.pendingPrepareVotes[key]; ok {
 		for _, v := range votes {
-			// Only apply if hash matches the round.
 			if v.BlockHash == vm.currentRound.BlockHash {
 				vm.currentRound.AddPrepareVote(v)
 			}

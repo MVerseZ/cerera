@@ -339,7 +339,11 @@ func OpenNodeVault(ctx context.Context, cfg *config.Config) (*D5Vault, error) {
 		v.baselineSnapshot = snap
 		return v, nil
 	}
-	v.SaveBaseline()
+	// Legacy vault without a persisted baseline: start from the clean genesis
+	// initiator account so canonical blocks are replayed exactly once.
+	v.baselineSnapshot = AccountSnapshot{
+		v.initiator.Address: cloneAccount(v.initiator),
+	}
 	if err := v.persistBaseline(v.baselineSnapshot); err != nil {
 		_ = v.Close()
 		return nil, fmt.Errorf("persist vault baseline: %w", err)

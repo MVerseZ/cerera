@@ -339,3 +339,36 @@ func mustMarshal(t *testing.T, msg *VotingMessage) []byte {
 	}
 	return data
 }
+
+func TestPendingVotesAreDeduplicatedAndBounded(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	vm := NewVotingManager(ctx, peer.ID("local"), types.Address{})
+	for _, v := range []peer.ID{"v1", "v2"} {
+		vm.GetValidatorSet().AddValidator(v)
+	}
+
+	key := RoundKey{Height: 5, ViewID: 0, SequenceID: 5}
+	for i := 0; i < 500; i++ {
+		msg := NewVotingMessage(message.MTPrepare, common.Hash{0x1}, 5, 0, 5, "v1", types.Address{}, VoteApprove)
+		_ = vm.HandlePrepare(msg, "v1")
+	}
+	if got := len(vm.pendingPrepareVotes[key]); got != 1 {
+		t.Fatalf("duplicate pending votes from same validator not deduplicated: got %d, want 1", got)
+	}
+
+	_ = vm.HandlePrepare(NewVotingMessage(message.MTPrepare, common.Hash{0x1}, 5, 0, 5, "stranger", types.Address{}, VoteApprove), "stranger")
+	if got := len(vm.pendingPrepareVotes[key]); got != 1 {
+		t.Fatalf("non-validator vote must be ignored, got %d", got)
+	}
+
+	for h := 10; h < 600; h++ {
+		msg := NewVotingMessage(message.MTPrepare, common.Hash{0x1}, h, 0, int64(h), "v1", types.Address{}, VoteApprove)
+		_ = vm.HandlePrepare(msg, "v1")
+	}
+	totalKeys := len(vm.pendingPrepareVotes) + len(vm.pendingCommitVotes)
+	if totalKeys > MaxPendingVoteRounds {
+		t.Fatalf("pending vote rounds unbounded: got %d, max %d", totalKeys, MaxPendingVoteRounds)
+	}
+}

@@ -2,8 +2,10 @@ package chain
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/cerera/core/block"
@@ -47,30 +49,48 @@ func SyncVaultWithPath(chainPath string) ([]*block.Block, error) {
 	defer file.Close()
 	var readBlocks = make([]*block.Block, 0)
 
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		// Skip empty lines
-		if len(line) == 0 {
-			continue
+	reader := bufio.NewReader(file)
+	lineNum := 0
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		if len(bytes.TrimSpace(line)) > 0 {
+			lineNum++
+			bl := &block.Block{}
+			if err := json.Unmarshal(line, bl); err != nil {
+				if hasMore, _ := hasNonWhitespaceAhead(reader); hasMore {
+					return nil, fmt.Errorf("corrupt block at line %d in %s: %w", lineNum, chainPath, err)
+				}
+				chainSrcLogger.Warnw("Ignoring incomplete trailing block write", "line", lineNum, "err", err)
+				break
+			}
+			readBlocks = append(readBlocks, bl)
 		}
-		bl := &block.Block{}
-		// parse error fix - skip corrupted blocks instead of panicking
-		err := json.Unmarshal(line, bl)
-		if err != nil {
-			// Log error but continue processing other blocks
-			chainSrcLogger.Warnw("Skipping corrupted block", "err", err, "data", string(line))
-			continue
+		if readErr == io.EOF {
+			break
 		}
-		readBlocks = append(readBlocks, bl)
-	}
-
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("failed to read block data from file: %w", err)
+		if readErr != nil {
+			return nil, fmt.Errorf("failed to read block data from file: %w", readErr)
+		}
 	}
 	chainSrcLogger.Infow("Loaded blocks from chain file", "count", len(readBlocks), "path", chainPath)
 
 	return readBlocks, nil
+}
+
+func hasNonWhitespaceAhead(r *bufio.Reader) (bool, error) {
+	for {
+		b, err := r.ReadByte()
+		if err == io.EOF {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if len(bytes.TrimSpace([]byte{b})) > 0 {
+			_ = r.UnreadByte()
+			return true, nil
+		}
+	}
 }
 
 func SaveToVault(newBlock block.Block) error {

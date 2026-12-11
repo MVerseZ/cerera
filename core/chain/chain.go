@@ -250,10 +250,10 @@ func Mold(cfg *config.Config) (*Chain, error) {
 		Difficulty:     chainDifficulty,
 		stats:          blockTimeStatsFromChain(dataBlocks),
 		metrics:        metrics,
-		storage:   storage,
-		chainPath: chainPath,
-		cancelCh:  make(chan struct{}),
-		stopCh:    make(chan struct{}),
+		storage:        storage,
+		chainPath:      chainPath,
+		cancelCh:       make(chan struct{}),
+		stopCh:         make(chan struct{}),
 	}
 
 	chain.info.Size = int64(initialTotalSize)
@@ -316,11 +316,7 @@ func loadBlocksFromStorage(cfg *config.Config, genesisBlock *block.Block, chainP
 
 	readBlocks, err := storage.Load(chainPath)
 	if err != nil {
-		clogger.Warnw("Failed to sync vault, using genesis block", "err", err)
-		stats.Total = 1
-		stats.ChainWork = genesisBlock.Head.Size
-		stats.Latest = genesisBlock.GetHash()
-		return []*block.Block{genesisBlock}, stats, nil
+		return nil, stats, fmt.Errorf("load chain file %s: %w", chainPath, err)
 	}
 
 	if len(readBlocks) == 0 {
