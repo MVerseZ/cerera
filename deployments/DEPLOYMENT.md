@@ -7,11 +7,11 @@
 ### На локальной машине:
 - SSH-клиент
 - Git (или другой способ передачи файлов)
-- Go 1.23.0+ (для сборки на локальной машине, опционально)
+- Go 1.27.0+ (для сборки на локальной машине, опционально)
 
 ### На сервере:
 - Linux (Ubuntu/Debian/CentOS)
-- Go 1.23.0 или выше
+- Go 1.27.0 или выше (либо готовый бинарник из GitHub Releases)
 - Git
 - Firewall с открытыми портами:
   - **8080** (HTTP API, по умолчанию)
@@ -37,8 +37,8 @@ sudo apt update  # для Ubuntu/Debian
 sudo yum update  # для CentOS/RHEL
 
 # Установка Go (если еще не установлен)
-wget https://go.dev/dl/go1.23.6.linux-amd64.tar.gz
-sudo tar -C /usr/local -xzf go1.23.6.linux-amd64.tar.gz
+wget https://go.dev/dl/go1.27.4.linux-amd64.tar.gz
+sudo tar -C /usr/local -xzf go1.27.4.linux-amd64.tar.gz
 echo 'export PATH=$PATH:/usr/local/go/bin' >> ~/.bashrc
 source ~/.bashrc
 

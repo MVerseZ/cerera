@@ -41,4 +41,8 @@ Keys
 
 *.log
 
+/bin/
+/dist/
+__pycache__/
+
 *create_accounts.py

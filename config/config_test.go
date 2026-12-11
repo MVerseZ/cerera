@@ -297,3 +297,28 @@ func TestSplitAndTrim(t *testing.T) {
 		t.Fatalf("%#v", got)
 	}
 }
+
+func TestOpenConfigValidatesChainID(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ConfigFileName)
+
+	stale := `{"Chain":{"ChainID":11,"Path":"EMPTY","Type":"VAVILOV"},"IN_MEM":true}`
+	if err := os.WriteFile(path, []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenConfig(path); err == nil || !strings.Contains(err.Error(), "chain ID") {
+		t.Fatalf("expected chain ID mismatch error, got %v", err)
+	}
+
+	legacy := `{"Chain":{"ChainID":0,"Path":"EMPTY","Type":"VAVILOV"},"IN_MEM":true}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := OpenConfig(path)
+	if err != nil {
+		t.Fatalf("expected zero chain ID to be normalized: %v", err)
+	}
+	if cfg.Chain.ChainID != ChainIDFixed {
+		t.Fatalf("normalized chain ID = %d, want %d", cfg.Chain.ChainID, ChainIDFixed)
+	}
+}

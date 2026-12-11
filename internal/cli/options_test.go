@@ -90,3 +90,41 @@ func TestParseOptions_TLSFlagOverridesConfigOnlyWhenExplicit(t *testing.T) {
 		t.Fatal("explicit -s flag must enable TLS")
 	}
 }
+
+func TestParseOptions_LogFlags(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	opts, err := ParseOptions(nil)
+	if err != nil {
+		t.Fatalf("ParseOptions defaults: %v", err)
+	}
+	if opts.LogLevel != "info" || opts.LogMaxSizeMB != 100 || opts.LogMaxBackups != 3 {
+		t.Fatalf("unexpected log defaults: level=%q size=%d backups=%d", opts.LogLevel, opts.LogMaxSizeMB, opts.LogMaxBackups)
+	}
+
+	t.Setenv("CERERA_LOG_LEVEL", "warn")
+	opts, err = ParseOptions(nil)
+	if err != nil {
+		t.Fatalf("ParseOptions env level: %v", err)
+	}
+	if opts.LogLevel != "warn" {
+		t.Fatalf("expected CERERA_LOG_LEVEL=warn, got %q", opts.LogLevel)
+	}
+
+	customLog := filepath.Join(dir, "node.log")
+	opts, err = ParseOptions([]string{"--log-level=debug", "--log-max-size=50", "--log-max-backups=5", "--log-file=" + customLog})
+	if err != nil {
+		t.Fatalf("ParseOptions custom log flags: %v", err)
+	}
+	if opts.LogLevel != "debug" || opts.LogMaxSizeMB != 50 || opts.LogMaxBackups != 5 || opts.LogPath != customLog {
+		t.Fatalf("custom log options not applied: %+v", opts)
+	}
+
+	if _, err := ParseOptions([]string{"--log-level=bogus"}); err == nil {
+		t.Fatal("expected error for invalid log level")
+	}
+	if _, err := ParseOptions([]string{"--log-max-size=0"}); err == nil {
+		t.Fatal("expected error for non-positive log max size")
+	}
+}

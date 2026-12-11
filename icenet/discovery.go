@@ -27,16 +27,15 @@ const (
 
 // Discovery handles peer discovery via DHT and bootstrap nodes
 type Discovery struct {
-	host              host.Host
-	dht               *dht.IpfsDHT
-	mdnsService       mdns.Service
-	cfg               *config.Config
-	ctx               context.Context
-	cancel            context.CancelFunc
-	bootstrapPeers    []peer.AddrInfo
-	rawBootstrapAddrs []multiaddr.Multiaddr // Addresses without peer ID for raw dialing
-	mu                sync.RWMutex
-	connected         map[peer.ID]bool
+	host           host.Host
+	dht            *dht.IpfsDHT
+	mdnsService    mdns.Service
+	cfg            *config.Config
+	ctx            context.Context
+	cancel         context.CancelFunc
+	bootstrapPeers []peer.AddrInfo
+	mu             sync.RWMutex
+	connected      map[peer.ID]bool
 
 	hasConfiguredBootstrap bool
 	bootstrapPhaseDone     bool
@@ -99,7 +98,6 @@ func NewDiscovery(ctx context.Context, h host.Host, cfg *config.Config) (*Discov
 // parseBootstrapPeers parses bootstrap nodes from config into peer.AddrInfo
 func (d *Discovery) parseBootstrapPeers() error {
 	d.bootstrapPeers = make([]peer.AddrInfo, 0)
-	d.rawBootstrapAddrs = make([]multiaddr.Multiaddr, 0)
 
 	bootstrapNodes := d.cfg.NetCfg.BootstrapNodes
 	if len(bootstrapNodes) == 0 {
@@ -122,9 +120,9 @@ func (d *Discovery) parseBootstrapPeers() error {
 		// Try to extract peer ID if present
 		peerInfo, err := peer.AddrInfoFromP2pAddr(maddr)
 		if err != nil {
-			// Address doesn't contain peer ID, store for raw dialing
-			d.rawBootstrapAddrs = append(d.rawBootstrapAddrs, maddr)
-			iceLogger().Debugw("Bootstrap address without peer ID, will try raw dial", "addr", addrStr)
+			iceLogger().Warnw("Bootstrap address is missing /p2p/<PeerID> suffix; skipping direct dial. Use the full multiaddr from the seed node's startup log",
+				"addr", addrStr,
+			)
 			continue
 		}
 
@@ -132,7 +130,7 @@ func (d *Discovery) parseBootstrapPeers() error {
 		iceLogger().Infow("Added bootstrap peer", "peer", peerInfo.ID, "addrs", peerInfo.Addrs)
 	}
 
-	d.hasConfiguredBootstrap = len(d.bootstrapPeers) > 0 || len(d.rawBootstrapAddrs) > 0
+	d.hasConfiguredBootstrap = len(bootstrapNodes) > 0
 	return nil
 }
 
@@ -256,33 +254,11 @@ func (d *Discovery) connectToBootstrapPeers() {
 		}(peerInfo)
 	}
 
-	for _, maddr := range d.rawBootstrapAddrs {
-		wg.Add(1)
-		go func(ma multiaddr.Multiaddr) {
-			defer wg.Done()
-
-			ctx, cancel := context.WithTimeout(d.ctx, ConnectionTimeout)
-			defer cancel()
-
-			pi := peer.AddrInfo{Addrs: []multiaddr.Multiaddr{ma}}
-			if err := d.host.Connect(ctx, pi); err != nil {
-				iceLogger().Warnw("Failed to connect to bootstrap address",
-					"addr", ma.String(),
-					"error", err,
-				)
-				return
-			}
-
-			iceLogger().Infow("[NETWORK DISCOVERY] Connected to bootstrap address", "addr", ma.String())
-		}(maddr)
-	}
-
 	wg.Wait()
 	connected := d.GetConnectedPeerCount()
 	if connected == 0 {
 		iceLogger().Warnw("[NETWORK DISCOVERY] Bootstrap connection phase complete — no peers connected, solo mode available",
 			"configuredBootstrapPeers", len(d.bootstrapPeers),
-			"configuredRawAddrs", len(d.rawBootstrapAddrs),
 		)
 	} else {
 		iceLogger().Infow("[NETWORK DISCOVERY] Bootstrap connection phase complete",

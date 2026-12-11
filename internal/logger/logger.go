@@ -1,7 +1,6 @@
 package logger
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -9,13 +8,18 @@ import (
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
+	"gopkg.in/natefinch/lumberjack.v2"
 )
 
 // Config describes basic logger options.
 type Config struct {
-	Path    string
-	Level   string
-	Console bool
+	Path       string
+	Level      string
+	Console    bool
+	MaxSizeMB  int
+	MaxBackups int
+	MaxAgeDays int
+	Compress   bool
 }
 
 var (
@@ -100,12 +104,23 @@ func newLogger(cfg Config) (*zap.Logger, []io.Closer, error) {
 	}
 
 	if cfg.Path != "" {
-		file, err := os.OpenFile(cfg.Path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-		if err != nil {
-			return nil, nil, fmt.Errorf("open log file: %w", err)
+		maxSize := cfg.MaxSizeMB
+		if maxSize <= 0 {
+			maxSize = 100
 		}
-		sinks = append(sinks, zapcore.AddSync(file))
-		closerList = append(closerList, file)
+		maxBackups := cfg.MaxBackups
+		if maxBackups <= 0 {
+			maxBackups = 3
+		}
+		rotator := &lumberjack.Logger{
+			Filename:   cfg.Path,
+			MaxSize:    maxSize,
+			MaxBackups: maxBackups,
+			MaxAge:     cfg.MaxAgeDays,
+			Compress:   cfg.Compress,
+		}
+		sinks = append(sinks, zapcore.AddSync(rotator))
+		closerList = append(closerList, rotator)
 	}
 
 	if len(sinks) == 0 {

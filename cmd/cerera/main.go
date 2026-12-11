@@ -13,11 +13,14 @@ import (
 
 var appLog = logger.Named("cmd.cerera")
 
-func setupLogging(logPath string) error {
+func setupLogging(opts cli.Options) error {
 	_, err := logger.Init(logger.Config{
-		Path:    logPath,
-		Level:   "debug",
-		Console: true,
+		Path:       opts.LogPath,
+		Level:      opts.LogLevel,
+		Console:    true,
+		MaxSizeMB:  opts.LogMaxSizeMB,
+		MaxBackups: opts.LogMaxBackups,
+		Compress:   true,
 	})
 	return err
 }
@@ -36,7 +39,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := setupLogging(opts.LogPath); err != nil {
+	if err := setupLogging(opts); err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to setup logging: %v\n", err)
 		os.Exit(1)
 	}

@@ -13,7 +13,7 @@ Cerera is a high-performance blockchain platform built in Go, designed for scala
 ## Features
 
 - **High Performance**: Optimized for high transaction throughput with Prometheus metrics
-- **Secure Transactions**: Advanced cryptographic security with ECDSA signatures and BIP32/BIP39 HD wallet support
+- **Secure Transactions**: Post-quantum ML-DSA-44 (FIPS 204) signatures and BIP32/BIP39 HD wallet support
 - **ICENet Protocol**: Custom P2P networking layer built on libp2p with DHT, gossip, and block sync
 - **Pallada VM**: Stack-based virtual machine for smart contract execution (EVM-compatible opcodes)
 - **Faucet System**: Built-in faucet with rate limiting and security controls
@@ -65,8 +65,9 @@ cerera/
 
 ### Prerequisites
 
-- Go 1.25.0 or later
+- Go 1.27.0 or later
 - Git
+- GNU Make (optional; `Makefile` targets can also be run with plain `go` commands)
 
 ### Build from Source
 
@@ -112,18 +113,24 @@ go build ./cmd/cereractl
 | `-mem` | bool | `false` | In-memory storage (`true`) vs disk (`false`); ignored when `--data-dir` is set |
 | `-data-dir` | string | `""` | Data directory for `chain.dat`, `vault/`, and `config.json` (also `CERERA_DATA_DIR`) |
 | `-s` | bool | `false` | Enable HTTPS (TLS); overrides `SEC.HTTP.TLS` only when passed explicitly |
+| `-log-level` | string | `"info"` | Log level: `debug`, `info`, `warn`, `error` (also `CERERA_LOG_LEVEL`) |
+| `-log-file` | string | `<data-dir>/logfile` | Path to the log file |
+| `-log-max-size` | int | `100` | Maximum log file size in MiB before rotation |
+| `-log-max-backups` | int | `3` | Number of rotated log files to keep (older compressed archives are removed) |
 
 ## Joining the Public Testnet
 
 Public alpha testnet parameters: chain ID **133707331**, P2P port **31100**.
 
-Bootstrap nodes are announced per release. To join a network, provide its seed nodes via the `SEED_NODES` environment variable (comma-separated libp2p multiaddrs):
+Bootstrap nodes are announced per release. To join a network, provide its seed nodes via the `SEED_NODES` environment variable (comma-separated libp2p multiaddrs **including the `/p2p/<PeerID>` suffix**):
 
 ```bash
-SEED_NODES="/ip4/<seed-host>/tcp/31100" ./cerera --data-dir ./data --port 31100
+SEED_NODES="/ip4/<seed-host>/tcp/31100/p2p/<seed-peer-id>" ./cerera --data-dir ./data --port 31100
 ```
 
-Without seed nodes the node starts isolated and prints a warning — it will not connect to any network. `SEED_NODES` is written into `config.json` on first start.
+Without seed nodes the node starts isolated and prints a warning — it will not connect to any network. `SEED_NODES` is written into `config.json` on first start. Node operators can copy their own full multiaddr (with `/p2p/<PeerID>`) from the `"addresses"` field in the startup log.
+
+Regular public nodes should set `"FAUCET": {"Enabled": false, "SignerAddress": "<alpha-faucet-address>"}` in `config.json` (the operator announces the alpha faucet address). Only the node holding the faucet key enables the faucet RPC. All nodes must run the same `ChainID` (`133707331`); the node refuses to start if an existing `config.json` specifies a different chain ID.
 
 ## Configuration
 
@@ -396,6 +403,8 @@ cerera.pool.getInfo []
 
 Cerera includes **Pallada** — a stack-based virtual machine for smart contract execution. It implements EVM-compatible opcodes with a custom gas model.
 
+> **Alpha status:** the VM and its gas model are implemented and unit-tested, but contract deployment/invocation transactions (`AppTxType`) are not yet enabled in the public mempool and block validation. The public alpha currently supports account management, faucet mints, and CER transfers.
+
 Key features:
 - 256-bit stack (max depth 1024)
 - Linear byte-addressable memory (up to 1 MB)
@@ -449,7 +458,7 @@ Cerera exposes Prometheus metrics. Pre-built Grafana dashboards are available in
 
 ## Security Features
 
-- **Cryptographic Security**: ECDSA signatures over secp256k1
+- **Cryptographic Security**: Post-quantum ML-DSA-44 signatures (FIPS 204)
 - **Input Validation**: Comprehensive validation at the validator layer
 - **Rate Limiting**: Built-in protection against spam and abuse
 - **HD Wallets**: BIP32/BIP39 mnemonic generation and restore

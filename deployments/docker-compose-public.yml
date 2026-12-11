@@ -1,10 +1,14 @@
-version: "3.8"
-
 # Запуск: docker compose -f deployments/docker-compose-public.yml up -d --build
 # Сервисы доступны через nginx на http://91.199.32.125/
 #   /            → Cerera Node API (порт 1337)
 #   /grafana/    → Grafana
 #   /prometheus/ → Prometheus
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "3"
 
 services:
 
@@ -24,6 +28,7 @@ services:
       - node1_data:/app/data
       - node1_config:/app/config
     restart: unless-stopped
+    logging: *default-logging
     networks:
       - cerera-network
 
@@ -45,6 +50,7 @@ services:
     ports:
       - "127.0.0.1:9090:9090"  # Только localhost
     restart: unless-stopped
+    logging: *default-logging
     networks:
       - cerera-network
 
@@ -68,6 +74,7 @@ services:
       - ../grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ../grafana/dashboards:/var/lib/grafana/dashboards:ro
     restart: unless-stopped
+    logging: *default-logging
     networks:
       - cerera-network
 

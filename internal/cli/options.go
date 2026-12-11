@@ -5,18 +5,22 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/cerera/config"
 )
 
 // Options holds configuration and runtime flags for a Cerera node process.
 type Options struct {
-	Config   config.Config
-	Mode     string
-	Port     string
-	HTTPPort int
-	Mine     bool
-	LogPath  string
+	Config        config.Config
+	Mode          string
+	Port          string
+	HTTPPort      int
+	Mine          bool
+	LogPath       string
+	LogLevel      string
+	LogMaxSizeMB  int
+	LogMaxBackups int
 }
 
 // ParseOptions loads config and parses node flags from args (typically os.Args[1:]).
@@ -32,9 +36,30 @@ func ParseOptions(args []string) (Options, error) {
 	inMem := fs.Bool("mem", false, "Хранение данных в памяти (true) или на диске (false)")
 	dataDir := fs.String("data-dir", "", "Каталог данных: chain.dat, vault/, config.json")
 	tls := fs.Bool("s", false, "Включить HTTPS (TLS)")
+	logLevel := fs.String("log-level", os.Getenv("CERERA_LOG_LEVEL"), "log level: debug, info, warn, error (default info)")
+	logFile := fs.String("log-file", "", "path to log file (default <data-dir>/logfile)")
+	logMaxSize := fs.Int("log-max-size", 100, "max size of a log file in MiB before rotation")
+	logMaxBackups := fs.Int("log-max-backups", 3, "max number of rotated log files to keep")
 
 	if err := fs.Parse(args); err != nil {
 		return opts, fmt.Errorf("parse flags: %w", err)
+	}
+
+	level := strings.ToLower(strings.TrimSpace(*logLevel))
+	if level == "" {
+		level = "info"
+	}
+	switch level {
+	case "debug", "info", "warn", "error", "dpanic", "panic", "fatal":
+	default:
+		return opts, fmt.Errorf("invalid --log-level %q (want debug, info, warn, error)", *logLevel)
+	}
+	if *logMaxSize <= 0 {
+		return opts, fmt.Errorf("--log-max-size must be positive")
+	}
+	maxBackups := *logMaxBackups
+	if maxBackups <= 0 {
+		maxBackups = 3
 	}
 
 	if *dataDir == "" {
@@ -92,11 +117,17 @@ func ParseOptions(args []string) (Options, error) {
 		cfg.SEC.HTTP.TLS = *tls
 	}
 
+	if *logFile != "" {
+		logPath = *logFile
+	}
 	opts.Config = *cfg
 	opts.Mode = *mode
 	opts.Port = *port
 	opts.HTTPPort = *httpPort
 	opts.Mine = *mine
 	opts.LogPath = logPath
+	opts.LogLevel = level
+	opts.LogMaxSizeMB = *logMaxSize
+	opts.LogMaxBackups = maxBackups
 	return opts, nil
 }

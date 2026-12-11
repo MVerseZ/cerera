@@ -282,6 +282,14 @@ func OpenConfig(configPath string) (*Config, error) {
 			cfg.DataDir = abs
 		}
 	}
+	if cfg.Chain.ChainID == 0 {
+		cfg.Chain.ChainID = ChainIDFixed
+		if err := cfg.writeToFile(configPath); err != nil {
+			return nil, err
+		}
+	} else if cfg.Chain.ChainID != ChainIDFixed {
+		return nil, fmt.Errorf("config chain ID %d does not match public alpha chain ID %d (remove or update %s)", cfg.Chain.ChainID, ChainIDFixed, configPath)
+	}
 	cfg.applyFaucetParams()
 	applySeedNodesFromEnv(cfg)
 	return cfg, nil
