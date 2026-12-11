@@ -132,6 +132,8 @@ Without seed nodes the node starts isolated and prints a warning — it will not
 
 Regular public nodes should set `"FAUCET": {"Enabled": false, "SignerAddress": "<alpha-faucet-address>"}` in `config.json` (the operator announces the alpha faucet address). Only the node holding the faucet key enables the faucet RPC. All nodes must run the same `ChainID` (`133707331`); the node refuses to start if an existing `config.json` specifies a different chain ID.
 
+For public validator/seed nodes, keep `ICE_DEV_VALIDATORS=0` and set `ICE_VALIDATORS` to the comma-separated libp2p peer IDs of the authorized alpha validators. In this mode only the deterministic proposer for `(height, view)` proposes blocks, `PrePrepare` and `ViewChange` messages are signature-checked, and peer account broadcasts are ignored (all balances are derived from canonical block replay, including on `--miner=false` nodes).
+
 ## Configuration
 
 Cerera generates configuration automatically on startup. You can also provide a JSON config file. The public alpha testnet uses chain ID **133707331** — do not change it if you want to join the public network.
@@ -458,8 +460,9 @@ Cerera exposes Prometheus metrics. Pre-built Grafana dashboards are available in
 
 ## Security Features
 
-- **Cryptographic Security**: Post-quantum ML-DSA-44 signatures (FIPS 204)
-- **Input Validation**: Comprehensive validation at the validator layer
+- **Cryptographic Security**: Post-quantum ML-DSA-44 signatures (FIPS 204) over a canonical, length-prefixed digest binding `chainID`, `nonce`, gas price/limit, recipient, value, and payload
+- **Consensus Integrity**: Recomputed PoW hash verification, parent difficulty checks, exact coinbase emission rewards, and deterministic proposer enforcement
+- **Input Validation**: Nonce and minimum gas price enforced during both mempool admission and block execution
 - **Rate Limiting**: Built-in protection against spam and abuse
 - **HD Wallets**: BIP32/BIP39 mnemonic generation and restore
 

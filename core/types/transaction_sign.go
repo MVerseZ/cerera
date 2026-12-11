@@ -115,7 +115,7 @@ func SignTx(tx *GTransaction, s Signer, prv *mldsa.PrivateKey) (*GTransaction, e
 func Sender(signer Signer, tx *GTransaction) (Address, error) {
 	if sc := tx.from.Load(); sc != nil {
 		sigCache := sc.(sigCache)
-		if sigCache.signer.Equal(signer) {
+		if sigCache.signer != nil && sigCache.signer.Equal(signer) {
 			return sigCache.from, nil
 		}
 	}
@@ -160,7 +160,7 @@ func (s1 SimpleSigner) Equal(s2 Signer) bool {
 }
 
 func (fs SimpleSigner) Hash(tx *GTransaction) common.Hash {
-	return crvTxHash(tx.inner)
+	return canonicalSignHash(fs.chainId, tx.inner)
 }
 
 func (fs SimpleSigner) Sender(tx *GTransaction) (Address, error) {

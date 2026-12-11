@@ -119,10 +119,11 @@ type CoreValidator struct {
 	currentVersion string
 	chainID        int
 
-	pool          pool.TxPool
-	vault         *storage.D5Vault
-	txTable       *storage.TxTable
-	faucetAddress types.Address
+	pool            pool.TxPool
+	vault           *storage.D5Vault
+	txTable         *storage.TxTable
+	faucetAddress   types.Address
+	lastAppliedHead common.Hash
 
 	blockVal *validation.BlockValidator
 	simMu    sync.Mutex
@@ -166,11 +167,21 @@ func NewValidator(ctx context.Context, cfg config.Config, vault *storage.D5Vault
 
 func (v *CoreValidator) initBlockValidator() {
 	v.blockVal = &validation.BlockValidator{
-		ChainID:          v.chainID,
-		Signer:           v.signer,
-		Vault:            v.vault,
-		TxTable:          v.txTable,
-		StateRootAfter:   v.computeStateRootAfterBlock,
+		ChainID:        v.chainID,
+		Signer:         v.signer,
+		Vault:          v.vault,
+		TxTable:        v.txTable,
+		StateRootAfter: v.computeStateRootAfterBlock,
+		ExpectedDifficulty: func(height int) (uint64, error) {
+			if v.Chain == nil {
+				return 0, errors.New("chain not set")
+			}
+			parent := v.Chain.GetBlockByHeight(height - 1)
+			if parent == nil || parent.Head == nil {
+				return 0, fmt.Errorf("parent block at height %d not found", height-1)
+			}
+			return parent.Head.Difficulty, nil
+		},
 		SkipPoWAtGenesis: true,
 	}
 	chain.BlockContentValidator = v.ValidateBlockContent
@@ -308,26 +319,22 @@ func (v *CoreValidator) applyTransaction(tx types.GTransaction, recordInChain bo
 			return errors.New("legacy transaction missing recipient address")
 		}
 		sender, err := validation.RecoverSender(v.signer, &tx)
-		if err == nil {
-			tx.SetFrom(sender)
+		if err != nil {
+			valExecuteError.Inc()
+			return err
+		}
+		tx.SetFrom(sender)
+		if err := validation.ValidateLegacyTx(localVault, tx, sender, true); err != nil {
+			valExecuteError.Inc()
+			return err
 		}
 		senderAcc := localVault.Get(tx.From())
-		if senderAcc == nil {
-			valExecuteError.Inc()
-			return NotEnoughtInputs
-		}
 		gasCost := tx.Cost()
 		totalDebit := new(big.Int).Add(new(big.Int).Set(val), gasCost)
 		senderBal := senderAcc.GetBalanceBI()
 		if senderBal.Cmp(totalDebit) < 0 {
 			valExecuteError.Inc()
 			return NotEnoughtInputs
-		}
-
-		gasLimit := uint64(tx.Gas())
-		if gasLimit > 0 && gasLimit < pallada.MinTransferGas {
-			valExecuteError.Inc()
-			return fmt.Errorf("gas limit below minimum: got %d, need %d", gasLimit, pallada.MinTransferGas)
 		}
 
 		senderAcc.SetBalanceBI(new(big.Int).Sub(senderBal, gasCost))
@@ -556,6 +563,45 @@ func (v *CoreValidator) simulateBlockStateRoot(b *block.Block) (common.Hash, err
 }
 
 // ReplayChain resets vault/tx state to baseline and re-applies canonical blocks.
+// ApplyFinalizedBlock applies a newly canonical block to the vault exactly once.
+// Used by ChainHeadUpdated events so non-mining nodes maintain identical state.
+func (v *CoreValidator) ApplyFinalizedBlock(b *block.Block) error {
+	if b == nil || b.Head == nil {
+		return nil
+	}
+	v.simMu.Lock()
+	defer v.simMu.Unlock()
+
+	if b.Hash != (common.Hash{}) && b.Hash == v.lastAppliedHead {
+		return nil
+	}
+	idx := int(b.Head.Index)
+	for i := range b.Transactions {
+		tx := b.Transactions[i]
+		if tx.Type() != types.CoinbaseTxType && tx.Type() != types.FaucetTxType {
+			if err := v.applyTransaction(tx, true); err != nil {
+				return fmt.Errorf("apply block %d tx %s: %w", b.Head.Height, tx.Hash().Hex(), err)
+			}
+		} else {
+			if v.txTable != nil && v.txTable.Get(tx.Hash()) == -1 {
+				if err := v.applyTransaction(tx, true); err != nil {
+					return fmt.Errorf("apply block %d tx %s: %w", b.Head.Height, tx.Hash().Hex(), err)
+				}
+			}
+		}
+		v.UpdateTxTree(&b.Transactions[i], idx)
+	}
+	if v.vault != nil {
+		if err := v.vault.Flush(); err != nil {
+			return err
+		}
+	}
+	if b.Hash != (common.Hash{}) {
+		v.lastAppliedHead = b.Hash
+	}
+	return nil
+}
+
 func (v *CoreValidator) ReplayChain(blocks []*block.Block) error {
 	v.simMu.Lock()
 	defer v.simMu.Unlock()
@@ -567,19 +613,24 @@ func (v *CoreValidator) ReplayChain(blocks []*block.Block) error {
 	if v.txTable != nil {
 		v.txTable.Reset()
 	}
+	var headHash common.Hash
 	for _, b := range blocks {
-		if b == nil || b.Head == nil || b.Head.Height == 0 {
+		if b == nil || b.Head == nil {
 			continue
 		}
-		idx := int(b.Head.Index)
-		for i := range b.Transactions {
-			tx := b.Transactions[i]
-			if err := v.applyTransaction(tx, true); err != nil {
-				return fmt.Errorf("replay block %d tx %s: %w", b.Head.Height, tx.Hash().Hex(), err)
+		if b.Head.Height > 0 {
+			idx := int(b.Head.Index)
+			for i := range b.Transactions {
+				tx := b.Transactions[i]
+				if err := v.applyTransaction(tx, true); err != nil {
+					return fmt.Errorf("replay block %d tx %s: %w", b.Head.Height, tx.Hash().Hex(), err)
+				}
+				v.UpdateTxTree(&b.Transactions[i], idx)
 			}
-			v.UpdateTxTree(&b.Transactions[i], idx)
 		}
+		headHash = b.Hash
 	}
+	v.lastAppliedHead = headHash
 	return vault.Flush()
 }
 

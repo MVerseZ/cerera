@@ -157,8 +157,8 @@ func TestServiceProviderVaultApply(t *testing.T) {
 	if _, n := sp.ExportStorageContractStorageRange(0, 10); n != 0 {
 		t.Fatal(n)
 	}
-	if err := sp.ApplyStorageAccounts([][]byte{nil, {1, 2, 3}}); err != nil {
-		t.Fatal(err)
+	if err := sp.ApplyStorageAccounts([][]byte{nil, {1, 2, 3}}); err == nil {
+		t.Fatal("expected account snapshot merge to be rejected")
 	}
 	if err := sp.ApplyStorageContractCodes([][]byte{{}}); err != nil {
 		t.Fatal(err)

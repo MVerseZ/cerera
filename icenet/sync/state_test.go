@@ -233,7 +233,7 @@ func TestVaultSyncNeeded(t *testing.T) {
 	}{
 		{"equal", [3]int{5, 2, 3}, protocol.Status{StorageData: 5, ContractCodes: 2, ContractSlots: 3}, false},
 		{"peer behind", [3]int{5, 2, 3}, protocol.Status{StorageData: 4, ContractCodes: 1, ContractSlots: 2}, false},
-		{"more accounts", [3]int{5, 2, 3}, protocol.Status{StorageData: 6, ContractCodes: 2, ContractSlots: 3}, true},
+		{"more accounts", [3]int{5, 2, 3}, protocol.Status{StorageData: 6, ContractCodes: 2, ContractSlots: 3}, false},
 		{"more codes", [3]int{5, 2, 3}, protocol.Status{StorageData: 5, ContractCodes: 3, ContractSlots: 3}, true},
 		{"more slots", [3]int{5, 2, 3}, protocol.Status{StorageData: 5, ContractCodes: 2, ContractSlots: 4}, true},
 	}

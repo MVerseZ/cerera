@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash"
 	"math/big"
 	"sync/atomic"
 	"time"
@@ -375,36 +376,78 @@ func (gtxs *GTransactions) Size() int {
 	return len(*gtxs)
 }
 
+func writeLengthPrefixed(hw hash.Hash, b []byte) {
+	var lb [4]byte
+	binary.BigEndian.PutUint32(lb[:], uint32(len(b)))
+	_, _ = hw.Write(lb[:])
+	_, _ = hw.Write(b)
+}
+
+func writeBigInt(hw hash.Hash, v *big.Int) {
+	if v == nil {
+		_, _ = hw.Write([]byte{0, 0, 0, 0})
+		return
+	}
+	sign := byte(0)
+	if v.Sign() > 0 {
+		sign = 1
+	} else if v.Sign() < 0 {
+		sign = 2
+	}
+	writeLengthPrefixed(hw, append([]byte{sign}, v.Bytes()...))
+}
+
 func crvTxHash(t TxData) (h common.Hash) {
 	hw, _ := blake2b.New256(nil)
-	// hw, _ := blake2b.New256(nil)
+	var u64 [8]byte
+	binary.BigEndian.PutUint64(u64[:], t.gas())
+	_, _ = hw.Write(t.data())
+	_, _ = hw.Write(t.dna())
+	writeBigInt(hw, t.value())
+	binary.BigEndian.PutUint64(u64[:], t.nonce())
+	_, _ = hw.Write(u64[:])
 
-	// tNonce := make([]byte, 8)
-	tGas := make([]byte, 8)
-	// binary.BigEndian.PutUint64(tNonce, t.nonce())
-	binary.BigEndian.PutUint64(tGas, t.gas())
-
-	hw.Write(h[:0])
-	hw.Write(t.data())
-	hw.Write(t.dna())
-	hw.Write(t.value().Bytes())
-	// hw.Write(tNonce)
-
-	// Обрабатываем nil To для создания контрактов
 	toAddr := t.to()
 	if toAddr == nil {
-		// Используем пустой адрес для nil To (создание контракта)
 		emptyAddr := Address{}
-		hw.Write(emptyAddr[:])
+		_, _ = hw.Write(emptyAddr[:])
 	} else {
-		hw.Write(toAddr[:])
+		_, _ = hw.Write(toAddr[:])
 	}
 
-	hw.Write(t.gasPrice().Bytes())
-	hw.Write(tGas)
+	writeBigInt(hw, t.gasPrice())
+	binary.BigEndian.PutUint64(u64[:], t.gas())
+	_, _ = hw.Write(u64[:])
 
 	dateBytes, _ := t.time().UTC().MarshalBinary()
-	hw.Write(dateBytes)
+	_, _ = hw.Write(dateBytes)
+	h.SetBytes(hw.Sum(nil))
+	return h
+}
+
+// canonicalSignHash builds an unambiguous digest binding chain ID, type, nonce,
+// fee, recipient, value, payload, and timestamp for transaction signatures.
+func canonicalSignHash(chainID *big.Int, t TxData) (h common.Hash) {
+	hw, _ := blake2b.New256(nil)
+	_, _ = hw.Write([]byte("cerera-tx-sig-v1"))
+	writeBigInt(hw, chainID)
+	_, _ = hw.Write([]byte{t.txType()})
+	var u64 [8]byte
+	binary.BigEndian.PutUint64(u64[:], t.nonce())
+	_, _ = hw.Write(u64[:])
+	binary.BigEndian.PutUint64(u64[:], t.gas())
+	_, _ = hw.Write(u64[:])
+	writeBigInt(hw, t.gasPrice())
+	var to [32]byte
+	if addr := t.to(); addr != nil {
+		copy(to[:], addr[:])
+	}
+	_, _ = hw.Write(to[:])
+	writeBigInt(hw, t.value())
+	writeLengthPrefixed(hw, t.data())
+	writeLengthPrefixed(hw, t.dna())
+	dateBytes, _ := t.time().UTC().MarshalBinary()
+	writeLengthPrefixed(hw, dateBytes)
 	h.SetBytes(hw.Sum(nil))
 	return h
 }

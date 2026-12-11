@@ -401,14 +401,13 @@ func (m *Manager) syncChainWithPeer(peerID peer.ID, startHeight, targetHeight in
 const storageSnapshotChunkLimit = 256
 
 func vaultSyncNeeded(local storage.VaultSyncStats, peer protocol.Status) bool {
-	return peer.StorageData > local.Accounts ||
-		peer.ContractCodes > local.ContractCodes ||
+	return peer.ContractCodes > local.ContractCodes ||
 		peer.ContractSlots > local.ContractSlots
 }
 
-// syncFullVaultWithPeer pulls accounts, contract code, and contract storage from the peer.
+// syncFullVaultWithPeer pulls contract code and contract storage from the peer.
+// Account balances/nonces are never pulled from peers; they are replayed from blocks.
 func (m *Manager) syncFullVaultWithPeer(peerID peer.ID, local storage.VaultSyncStats, peer protocol.Status) {
-	m.syncVaultKindWithPeer(peerID, protocol.VaultSnapshotAccounts, local.Accounts, peer.StorageData)
 	m.syncVaultKindWithPeer(peerID, protocol.VaultSnapshotContractCode, local.ContractCodes, peer.ContractCodes)
 	m.syncVaultKindWithPeer(peerID, protocol.VaultSnapshotContractStorage, local.ContractSlots, peer.ContractSlots)
 }
@@ -493,7 +492,7 @@ func (m *Manager) applyVaultSnapshotChunk(kind protocol.VaultSnapshotKind, blobs
 	case protocol.VaultSnapshotContractStorage:
 		return m.serviceProvider.ApplyStorageContractStorage(blobs)
 	default:
-		return m.serviceProvider.ApplyStorageAccounts(blobs)
+		return fmt.Errorf("account snapshot sync is disabled")
 	}
 }
 

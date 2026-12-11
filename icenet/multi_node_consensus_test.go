@@ -102,11 +102,15 @@ func TestTwoNodeConsensusFinalizesFaucetBlock(t *testing.T) {
 	valA.SetPool(p)
 	p.SetTxValidator(func(tx *types.GTransaction) bool { return valA.ValidateRawTransaction(*tx) })
 
-	spA, err := iceservice.NewServiceProvider(bcA, vaultA, valA.GetBlockValidator())
+	bvA := *valA.GetBlockValidator()
+	bvA.ExpectedDifficulty = nil
+	bvB := *valB.GetBlockValidator()
+	bvB.ExpectedDifficulty = nil
+	spA, err := iceservice.NewServiceProvider(bcA, vaultA, &bvA)
 	if err != nil {
 		t.Fatalf("NewServiceProvider A: %v", err)
 	}
-	spB, err := iceservice.NewServiceProvider(bcB, vaultB, valB.GetBlockValidator())
+	spB, err := iceservice.NewServiceProvider(bcB, vaultB, &bvB)
 	if err != nil {
 		t.Fatalf("NewServiceProvider B: %v", err)
 	}
@@ -182,7 +186,11 @@ func TestTwoNodeConsensusFinalizesFaucetBlock(t *testing.T) {
 	}
 	b.Hash = common.BytesToHash(hashBytes)
 
-	if err := mgrA.ProposeBlock(b); err != nil {
+	proposer := mgrA
+	if mgrA.ExpectedProposer(1, 0) != hA.ID() {
+		proposer = mgrB
+	}
+	if err := proposer.ProposeBlock(b); err != nil {
 		t.Fatalf("ProposeBlock: %v", err)
 	}
 

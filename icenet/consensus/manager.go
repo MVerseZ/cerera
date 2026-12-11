@@ -2,6 +2,7 @@ package consensus
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -328,6 +329,19 @@ func (m *Manager) handlePrePrepare(data []byte, from peer.ID) error {
 		}
 		return err
 	}
+	if expected := m.ExpectedProposer(msg.BlockHeight, msg.ViewID); expected != "" && msg.VoterID != expected {
+		consensusLogger().Warnw("[CONSENSUS] PrePrepare from non-elected proposer",
+			"from", from,
+			"voterID", msg.VoterID,
+			"expected", expected,
+			"height", msg.BlockHeight,
+			"viewID", msg.ViewID,
+		)
+		if m.peerScorer != nil {
+			m.peerScorer.RecordMisbehavior(from)
+		}
+		return fmt.Errorf("sender is not the elected proposer for height %d view %d", msg.BlockHeight, msg.ViewID)
+	}
 
 	// Ensure block is present and valid before voting.
 	if msg.Block == nil {
@@ -495,26 +509,54 @@ func (m *Manager) handleCommit(data []byte, from peer.ID) error {
 	return m.voting.HandleCommit(msg, msg.VoterID)
 }
 
-// handleViewChange handles view change messages
+func viewChangeSignBytes(newView int64, sender peer.ID) []byte {
+	var buf [8]byte
+	binary.BigEndian.PutUint64(buf[:], uint64(newView))
+	payload := append([]byte("cerera-view-change-v1"), buf[:]...)
+	payload = append(payload, []byte(sender)...)
+	return payload
+}
+
+// handleViewChange handles signed view change messages from validators.
 func (m *Manager) handleViewChange(data []byte, from peer.ID) error {
 	var vcMsg message.ViewChange
 	if err := json.Unmarshal(data, &vcMsg); err != nil {
 		return fmt.Errorf("failed to unmarshal view change: %w", err)
 	}
+	if vcMsg.SenderID == "" || len(vcMsg.Signature) == 0 {
+		return fmt.Errorf("unsigned view change")
+	}
+	if !m.IsValidator(vcMsg.SenderID) {
+		return fmt.Errorf("view change sender %s is not a validator", vcMsg.SenderID)
+	}
+	pub := m.host.Peerstore().PubKey(vcMsg.SenderID)
+	if pub == nil {
+		if extracted, err := vcMsg.SenderID.ExtractPublicKey(); err == nil && extracted != nil {
+			pub = extracted
+		}
+	}
+	if pub == nil {
+		return fmt.Errorf("missing public key for view change sender %s", vcMsg.SenderID)
+	}
+	ok, err := pub.Verify(viewChangeSignBytes(vcMsg.NewViewID, vcMsg.SenderID), vcMsg.Signature)
+	if err != nil || !ok {
+		return fmt.Errorf("invalid view change signature")
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-
-	// Update view if the new view is higher
-	if vcMsg.NewViewID > m.currentView {
-		consensusLogger().Infow("View change",
-			"oldView", m.currentView,
-			"newView", vcMsg.NewViewID,
-			"from", from,
-		)
-		m.currentView = vcMsg.NewViewID
+	if vcMsg.NewViewID <= m.currentView {
+		return nil
 	}
-
+	if vcMsg.NewViewID != m.currentView+1 {
+		return fmt.Errorf("invalid view jump from %d to %d", m.currentView, vcMsg.NewViewID)
+	}
+	consensusLogger().Infow("View change",
+		"oldView", m.currentView,
+		"newView", vcMsg.NewViewID,
+		"from", vcMsg.SenderID,
+	)
+	m.currentView = vcMsg.NewViewID
 	return nil
 }
 
@@ -844,12 +886,22 @@ func (m *Manager) IsProposerForHeight(height int) bool {
 	if len(validators) <= 1 {
 		return true
 	}
-	sort.Slice(validators, func(i, j int) bool { return validators[i] < validators[j] })
 	m.mu.RLock()
 	view := m.currentView
 	m.mu.RUnlock()
-	idx := int((uint64(height) + uint64(view)) % uint64(len(validators)))
-	return validators[idx] == m.host.ID()
+	expected := m.ExpectedProposer(height, view)
+	return expected == "" || expected == m.host.ID()
+}
+
+// ExpectedProposer returns the deterministic proposer for (height, viewID), or "" when unknown.
+func (m *Manager) ExpectedProposer(height int, viewID int64) peer.ID {
+	validators := m.voting.GetValidatorSet().GetValidators()
+	if len(validators) == 0 {
+		return ""
+	}
+	sort.Slice(validators, func(i, j int) bool { return validators[i] < validators[j] })
+	idx := int((uint64(height) + uint64(viewID)) % uint64(len(validators)))
+	return validators[idx]
 }
 
 // GetCurrentView returns the current view ID
@@ -892,31 +944,44 @@ func (m *Manager) GetCurrentRound() *RoundState {
 	return m.voting.GetCurrentRound()
 }
 
-// RequestViewChange initiates a view change
+// RequestViewChange signs, applies locally, and broadcasts a single-step view change.
 func (m *Manager) RequestViewChange(newView int64) error {
 	m.mu.Lock()
 	if newView <= m.currentView {
 		m.mu.Unlock()
 		return fmt.Errorf("new view must be greater than current view")
 	}
-	m.mu.Unlock()
-
+	if newView != m.currentView+1 {
+		m.mu.Unlock()
+		return fmt.Errorf("view change must advance by exactly 1")
+	}
+	priv := m.host.Peerstore().PrivKey(m.host.ID())
+	if priv == nil {
+		m.mu.Unlock()
+		return fmt.Errorf("missing local peer private key")
+	}
+	sig, err := priv.Sign(viewChangeSignBytes(newView, m.host.ID()))
+	if err != nil {
+		m.mu.Unlock()
+		return err
+	}
 	vcMsg := &message.ViewChange{
 		NewViewID: newView,
-		NodeID:    0, // Would need actual node ID
+		SenderID:  m.host.ID(),
+		Signature: sig,
 		CMsg:      make(map[int64]*message.CheckPoint),
 		PMsg:      make(map[int64]*message.PTuple),
 	}
+	m.currentView = newView
+	m.mu.Unlock()
 
 	data, err := json.Marshal(vcMsg)
 	if err != nil {
 		return fmt.Errorf("failed to marshal view change: %w", err)
 	}
-
 	if m.broadcastMsg != nil {
 		return m.broadcastMsg(int(message.MTViewChange), data, nil)
 	}
-
 	return nil
 }
 

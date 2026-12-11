@@ -69,7 +69,6 @@ type Ice struct {
 
 	serviceProviderPtr *service.ServiceProvider
 	forkDetector       *fork.Detector
-	vault              *storage.D5Vault
 
 	mu sync.RWMutex // guards fields read by Exec() and written during Start()/SetServiceProvider()
 }
@@ -252,13 +251,6 @@ func (ice *Ice) SetServiceProvider(provider *service.ServiceProvider) {
 	ice.SyncManager.Start()
 
 	iceLogger().Infow("API provider set, sync manager and handler started")
-}
-
-// SetVault wires the account state store used for pubsub account merges.
-func (ice *Ice) SetVault(v *storage.D5Vault) {
-	ice.mu.Lock()
-	ice.vault = v
-	ice.mu.Unlock()
 }
 
 // ServiceProviderPtr returns the live service provider used by sync/consensus.
@@ -472,18 +464,12 @@ func (ice *Ice) onPubSubTxRejected(from peer.ID, reason string) {
 	iceLogger().Warnw("Rejected peer transaction", "from", from, "reason", reason)
 }
 
-// onPubSubAccount merges a StateAccount blob from a peer (same format as storage snapshot / Vault.Sync).
+// onPubSubAccount ignores peer-supplied account blobs: balances and nonces are
+// derived exclusively from canonical block replay, never from unsigned gossip.
 func (ice *Ice) onPubSubAccount(accountBytes []byte, from peer.ID) {
 	metrics.RecordPubSubMessageReceived(TopicAccounts)
-
-	ice.mu.RLock()
-	v := ice.vault
-	ice.mu.RUnlock()
-	if v == nil {
-		return
-	}
-	v.Sync(accountBytes)
-	iceLogger().Debugw("Merged account state from pubsub", "from", from, "bytes", len(accountBytes))
+	iceLogger().Debugw("Ignored account state broadcast; state is derived from canonical blocks",
+		"from", from, "bytes", len(accountBytes))
 }
 
 // onPubSubConsensus handles consensus messages received via PubSub

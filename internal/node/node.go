@@ -113,6 +113,9 @@ func New(cfg *config.Config, ctx context.Context, mode, port string, httpPort in
 
 	validatorInst.SetPool(mempool)
 	validatorInst.SetChain(bc)
+	if err := validatorInst.ReplayChain(bc.GetData()); err != nil {
+		return nil, fmt.Errorf("replay chain into vault: %w", err)
+	}
 	if err := rpc.RegisterVault(registry, vault, &cfg.FAUCET, validatorInst); err != nil {
 		return nil, fmt.Errorf("register vault RPC service: %w", err)
 	}
@@ -143,7 +146,6 @@ func New(cfg *config.Config, ctx context.Context, mode, port string, httpPort in
 
 	ice.AttachBlockValidator(blockVal)
 	ice.SetTxSubmitter(mempool.AddRawTransaction)
-	ice.SetVault(vault)
 
 	bus.Subscribe(icenet.NewEventSubscriber(ice))
 

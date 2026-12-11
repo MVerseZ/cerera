@@ -2,12 +2,16 @@ package consensus
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/json"
 	"sort"
 	"testing"
 
 	"github.com/cerera/core/types"
 	"github.com/cerera/icenet/peers"
+	"github.com/cerera/internal/message"
 	"github.com/libp2p/go-libp2p"
+	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 )
 
@@ -72,4 +76,61 @@ func TestManagerIsSoloModeRespectsConfigSeeds(t *testing.T) {
 	if mgr.isSoloMode() {
 		t.Fatal("node with seed nodes in config.json must not enter solo finalization mode")
 	}
+}
+
+func TestHandleViewChangeRequiresValidSignatureAndSingleStep(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	h, err := libp2p.New(libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.Close() })
+
+	privB, pubB, err := crypto.GenerateEd25519Key(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idB, _ := peer.IDFromPublicKey(pubB)
+	h.Peerstore().AddPubKey(idB, pubB)
+
+	mgr := NewManager(ctx, h, peers.NewManager(ctx, h, 10), nil, types.Address{}, nil)
+	mgr.AddValidator(h.ID())
+	mgr.AddValidator(idB)
+
+	unsigned, _ := json.Marshal(message.ViewChange{NewViewID: 1})
+	if err := mgr.handleViewChange(unsigned, idB); err == nil {
+		t.Fatal("unsigned view change must be rejected")
+	}
+
+	jump := signTestViewChange(t, privB, idB, 100)
+	if err := mgr.handleViewChange(jump, idB); err == nil {
+		t.Fatal("view jump of +99 must be rejected")
+	}
+	if mgr.GetCurrentView() != 0 {
+		t.Fatalf("currentView changed to %d on rejected messages", mgr.GetCurrentView())
+	}
+
+	valid := signTestViewChange(t, privB, idB, 1)
+	if err := mgr.handleViewChange(valid, idB); err != nil {
+		t.Fatalf("valid signed view change rejected: %v", err)
+	}
+	if mgr.GetCurrentView() != 1 {
+		t.Fatalf("currentView = %d, want 1", mgr.GetCurrentView())
+	}
+}
+
+func signTestViewChange(t *testing.T, priv crypto.PrivKey, id peer.ID, newView int64) []byte {
+	t.Helper()
+	payload := viewChangeSignBytes(newView, id)
+	sig, err := priv.Sign(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(message.ViewChange{NewViewID: newView, SenderID: id, Signature: sig})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }

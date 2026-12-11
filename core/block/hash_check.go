@@ -36,20 +36,16 @@ func VerifyBlockHash(b *Block) (bool, error) {
 		big.NewInt(int64(b.Head.Difficulty)),
 	)
 
-	// Prefer the declared block hash (consensus/miner set it after PoW).
-	var hashBytes []byte
-	if b.Hash != (common.Hash{}) {
-		hashBytes = b.Hash.Bytes()
-	} else {
-		var err error
-		hashBytes, err = b.CalculateHash()
-		if err != nil {
-			return false, fmt.Errorf("failed to calculate block hash: %w", err)
-		}
+	computed, err := b.CalculateHash()
+	if err != nil {
+		return false, fmt.Errorf("failed to calculate block hash: %w", err)
+	}
+	if b.Hash != (common.Hash{}) && common.BytesToHash(computed) != b.Hash {
+		return false, fmt.Errorf("declared block hash does not match calculated header hash")
 	}
 
 	// Преобразуем хэш в big.Int для сравнения
-	blockHashInt := new(big.Int).SetBytes(hashBytes)
+	blockHashInt := new(big.Int).SetBytes(computed)
 
 	// Проверяем: хэш валидный, если blockHashInt < target
 	isValid := blockHashInt.Cmp(target) < 0
@@ -85,18 +81,16 @@ func VerifyBlockHashWithDetails(b *Block) (*HashVerificationResult, error) {
 	)
 	result.Target = target
 
-	// Вычисляем хэш блока (prefer declared hash when set, same as VerifyBlockHash).
-	var blockHash []byte
-	if b.Hash != (common.Hash{}) {
-		blockHash = b.Hash.Bytes()
-	} else {
-		var err error
-		blockHash, err = b.CalculateHash()
-		if err != nil {
-			result.IsValid = false
-			result.Error = fmt.Sprintf("failed to calculate block hash: %v", err)
-			return result, nil
-		}
+	blockHash, err := b.CalculateHash()
+	if err != nil {
+		result.IsValid = false
+		result.Error = fmt.Sprintf("failed to calculate block hash: %v", err)
+		return result, nil
+	}
+	if b.Hash != (common.Hash{}) && common.BytesToHash(blockHash) != b.Hash {
+		result.IsValid = false
+		result.Error = "declared block hash does not match calculated header hash"
+		return result, nil
 	}
 
 	result.BlockHash = common.BytesToHash(blockHash)

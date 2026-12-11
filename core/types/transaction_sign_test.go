@@ -1,6 +1,7 @@
 package types
 
 import (
+	"encoding/json"
 	"math/big"
 	"reflect"
 	"runtime"
@@ -396,5 +397,48 @@ func TestSimpleSignerSignTransactionAndVerifySignature(t *testing.T) {
 
 	if !NewSimpleSigner(nil).Equal(NewSimpleSigner(big.NewInt(0))) {
 		t.Fatal("nil chain ID should be equivalent to zero")
+	}
+}
+
+func TestSignatureBindsNonceAndChainID(t *testing.T) {
+	key, err := GenerateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := HexToAddress("0x2000000000000000000000000000000000000000000000000000000000000002")
+	signer := NewSimpleSigner(big.NewInt(133707331))
+	tx, err := SignTx(NewTransaction(1, to, big.NewInt(100), 21000, big.NewInt(1), []byte("bind")), signer, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	roundTrip := func(in *GTransaction) *GTransaction {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out GTransaction
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return &out
+	}
+
+	tamperedNonce := roundTrip(tx)
+	tamperedNonce.UpdateNonce(2)
+	if _, err := Sender(signer, tamperedNonce); err == nil {
+		t.Fatal("changing nonce after signing must invalidate signature")
+	}
+
+	otherSigner := NewSimpleSigner(big.NewInt(11))
+	crossChain := roundTrip(tx)
+	if _, err := Sender(otherSigner, crossChain); err == nil {
+		t.Fatal("verifying a signature under a different chain ID must fail")
+	}
+
+	unsignedNeg := NewTransaction(1, to, big.NewInt(100), 21000, big.NewInt(-1), []byte("bind"))
+	unsignedPos := NewTransaction(1, to, big.NewInt(100), 21000, big.NewInt(1), []byte("bind"))
+	if unsignedNeg.Hash() == unsignedPos.Hash() {
+		t.Fatal("hash must distinguish positive and negative big.Int values")
 	}
 }

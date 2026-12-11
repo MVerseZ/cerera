@@ -10,10 +10,12 @@ import (
 	"github.com/cerera/core/block"
 	"github.com/cerera/core/chain"
 	"github.com/cerera/core/common"
+	"github.com/cerera/core/events"
 	"github.com/cerera/core/pool"
 	"github.com/cerera/core/storage"
 	"github.com/cerera/core/types"
 	"github.com/cerera/internal/coinbase"
+	"github.com/cerera/internal/observer"
 )
 
 func newFaucetTestNode(t *testing.T, faucetAddr types.Address, nodeKey *mldsa.PrivateKey) (*CoreValidator, *storage.D5Vault, *chain.Chain, *pool.Pool) {
@@ -164,5 +166,99 @@ func TestFaucetTxOnChainCrossNodeAndReplay(t *testing.T) {
 	}
 	if got := vaultReplay.Get(receiver).GetBalanceBI(); got.Cmp(big.NewInt(0)) <= 0 {
 		t.Fatalf("receiver balance after replay = %s, want > 0", got)
+	}
+}
+
+func TestBlockExecutionEnforcesNonceAndMinGasPrice(t *testing.T) {
+	faucetKey, err := types.GenerateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	faucetAddr := types.PubkeyToAddress(faucetKey.PublicKey())
+	val, _, bc, _ := newFaucetTestNode(t, faucetAddr, faucetKey)
+
+	senderKey, err := types.GenerateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender := types.PubkeyToAddress(senderKey.PublicKey())
+	receiver := types.HexToAddress("0x2000000000000000000000000000000000000000000000000000000000000002")
+	faucetTx, err := types.SignTx(types.NewFaucetTransaction(1, sender, types.FloatToBigInt(100)), val.Signer(), faucetKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mkTransfer := func(nonce uint64, gasPrice *big.Int) types.GTransaction {
+		tx, err := types.CreateUnbroadcastTransaction(nonce, receiver, 1, 21000, gasPrice, "dup")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err = types.SignTx(tx, val.Signer(), senderKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *tx
+	}
+
+	zeroGasBlock := buildBlockWithTxs(t, bc, val.currentAddress, 21000,
+		*faucetTx, mkTransfer(1, big.NewInt(0)))
+	zeroGasBlock.Head.Root = common.EmptyRootHash
+	if _, err := val.ComputeBlockStateRoot(zeroGasBlock); err == nil {
+		t.Fatal("zero gasPrice transfer must be rejected during block simulation")
+	}
+
+	dupBlock := buildBlockWithTxs(t, bc, val.currentAddress, 42000,
+		*faucetTx, mkTransfer(1, val.GasPrice()), mkTransfer(1, val.GasPrice()))
+	if _, err := val.ComputeBlockStateRoot(dupBlock); err == nil {
+		t.Fatal("duplicate nonce in block must be rejected during block simulation")
+	}
+}
+
+func mustHash(t *testing.T, b *block.Block) []byte {
+	t.Helper()
+	h, err := b.CalculateHash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func TestValidatorAppliesChainHeadUpdatedWithoutMiner(t *testing.T) {
+	faucetKey, err := types.GenerateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	faucetAddr := types.PubkeyToAddress(faucetKey.PublicKey())
+	val, vault, bc, _ := newFaucetTestNode(t, faucetAddr, faucetKey)
+
+	recipient := types.HexToAddress("0x1111111111111111111111111111111111111111111111111111111111111111")
+	faucetTx, err := types.SignTx(types.NewFaucetTransaction(1, recipient, types.FloatToBigInt(10)), val.Signer(), faucetKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := buildBlockWithTxs(t, bc, val.currentAddress, 0, *faucetTx)
+	root, err := val.ComputeBlockStateRoot(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Head.Root = root
+	b.Hash = common.BytesToHash(mustHash(t, b))
+
+	bus := observer.NewBus()
+	bus.Subscribe(AsSubscriber(val))
+
+	ev := events.Event{Kind: events.ChainHeadUpdated, Block: b, HeadSource: events.HeadSynced}
+	if err := bus.Publish(ev); err != nil {
+		t.Fatal(err)
+	}
+	want := types.FloatToBigInt(10)
+	if got := vault.Get(recipient).GetBalanceBI(); got.Cmp(want) != 0 {
+		t.Fatalf("validator without miner did not apply block balance: got %s, want %s", got, want)
+	}
+	if err := bus.Publish(ev); err != nil {
+		t.Fatal(err)
+	}
+	if got := vault.Get(recipient).GetBalanceBI(); got.Cmp(want) != 0 {
+		t.Fatalf("duplicate ChainHeadUpdated applied twice: got %s, want %s", got, want)
 	}
 }

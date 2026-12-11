@@ -2,6 +2,7 @@ package validation
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/cerera/core/block"
 	"github.com/cerera/core/common"
@@ -12,14 +13,18 @@ import (
 // MaxFaucetTxPerBlock bounds zero-fee faucet mint transactions in a single block.
 const MaxFaucetTxPerBlock = 32
 
+// MaxBlockFutureDrift bounds how far a block timestamp may lead local time.
+const MaxBlockFutureDrift = 2 * time.Minute
+
 // BlockValidator performs structural, PoW, and state-root checks on blocks.
 type BlockValidator struct {
-	ChainID          int
-	Signer           types.Signer
-	Vault            *storage.D5Vault
-	TxTable          *storage.TxTable
-	StateRootAfter   func(*block.Block) (common.Hash, error)
-	SkipPoWAtGenesis bool
+	ChainID            int
+	Signer             types.Signer
+	Vault              *storage.D5Vault
+	TxTable            *storage.TxTable
+	StateRootAfter     func(*block.Block) (common.Hash, error)
+	ExpectedDifficulty func(height int) (uint64, error)
+	SkipPoWAtGenesis   bool
 }
 
 // ValidatePoW verifies proof-of-work unless genesis skip is enabled.
@@ -46,13 +51,30 @@ func (bv *BlockValidator) ValidateContent(b *block.Block) error {
 	if head.ChainId != bv.ChainID {
 		return fmt.Errorf("chain id mismatch: got %d want %d", head.ChainId, bv.ChainID)
 	}
+	if head.Timestamp > uint64(time.Now().Add(MaxBlockFutureDrift).UnixMilli()) {
+		return fmt.Errorf("block timestamp %d is too far in the future", head.Timestamp)
+	}
 
-	if head.Height > 0 && b.Hash == (common.Hash{}) {
+	if head.Height > 0 && bv.ExpectedDifficulty != nil {
+		expectedDiff, err := bv.ExpectedDifficulty(head.Height)
+		if err != nil {
+			return fmt.Errorf("resolve expected difficulty: %w", err)
+		}
+		if expectedDiff == 0 || head.Difficulty != expectedDiff {
+			return fmt.Errorf("difficulty mismatch: got %d, want %d", head.Difficulty, expectedDiff)
+		}
+	}
+
+	if head.Height > 0 {
 		computed, err := b.CalculateHash()
 		if err != nil {
 			return fmt.Errorf("calculate block hash: %w", err)
 		}
-		b.Hash = common.BytesToHash(computed)
+		if b.Hash == (common.Hash{}) {
+			b.Hash = common.BytesToHash(computed)
+		} else if common.BytesToHash(computed) != b.Hash {
+			return fmt.Errorf("declared block hash does not match header hash")
+		}
 	}
 
 	txs := b.Transactions
@@ -64,7 +86,7 @@ func (bv *BlockValidator) ValidateContent(b *block.Block) error {
 	}
 
 	last := txs[len(txs)-1]
-	if err := ValidateCoinbaseTx(last, head.Node); err != nil {
+	if err := ValidateCoinbaseTx(last, head.Node, uint64(head.Height)); err != nil {
 		return err
 	}
 	coinbaseCount := 0

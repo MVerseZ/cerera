@@ -24,6 +24,8 @@ var (
 	ErrTxInsufficientBal      = errors.New("insufficient balance")
 	ErrTxGasTooLow            = errors.New("gas below minimum")
 	ErrTxBadNonce             = errors.New("invalid transaction nonce")
+	ErrTxGasPriceTooLow       = errors.New("gas price below minimum")
+	ErrTxNegativeValue        = errors.New("negative transaction value")
 	ErrFaucetNotConfigured    = errors.New("faucet signer is not configured")
 	ErrFaucetUnauthorized     = errors.New("unauthorized faucet signer")
 	ErrFaucetAmountOutOfRange = errors.New("faucet amount out of range")
@@ -33,6 +35,13 @@ var (
 func ValidateLegacyTx(vault *storage.D5Vault, tx types.GTransaction, sender types.Address, checkNonce bool) error {
 	if tx.To() == nil {
 		return ErrTxMissingRecipient
+	}
+	if tx.Value() == nil || tx.Value().Sign() < 0 {
+		return ErrTxNegativeValue
+	}
+	minGasPrice := types.FloatToBigInt(pallada.MinGasPrice())
+	if tx.GasPrice() == nil || tx.GasPrice().Sign() <= 0 || tx.GasPrice().Cmp(minGasPrice) < 0 {
+		return fmt.Errorf("%w: got %s, need >= %s", ErrTxGasPriceTooLow, tx.GasPrice(), minGasPrice)
 	}
 	gasLimit := uint64(tx.Gas())
 	if gasLimit > 0 && gasLimit < pallada.MinTransferGas {
@@ -147,13 +156,17 @@ func ValidateMempoolTx(signer types.Signer, tx types.GTransaction, vault *storag
 	return nil
 }
 
-// ValidateCoinbaseTx checks the trailing coinbase transaction for a block.
-func ValidateCoinbaseTx(tx types.GTransaction, minerAddr types.Address) error {
+// ValidateCoinbaseTx checks the trailing coinbase transaction and its exact emission reward.
+func ValidateCoinbaseTx(tx types.GTransaction, minerAddr types.Address, height uint64) error {
 	if tx.Type() != types.CoinbaseTxType {
 		return fmt.Errorf("expected coinbase transaction, got type %d", tx.Type())
 	}
 	if tx.To() == nil || *tx.To() != minerAddr {
 		return fmt.Errorf("coinbase recipient must be block miner")
+	}
+	expected := params.BlockReward(height)
+	if tx.Value() == nil || tx.Value().Cmp(expected) != 0 {
+		return fmt.Errorf("coinbase reward mismatch: got %s, want %s", tx.Value(), expected)
 	}
 	return nil
 }

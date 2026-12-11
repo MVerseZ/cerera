@@ -3,6 +3,8 @@ package message
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/libp2p/go-libp2p/core/peer"
 )
 
 type ConMessage struct {
@@ -87,6 +89,8 @@ type ViewChange struct {
 	NodeID    int64                 `json:"nodeID"`
 	CMsg      map[int64]*CheckPoint `json:"cMsg"`
 	PMsg      map[int64]*PTuple     `json:"pMsg"`
+	SenderID  peer.ID               `json:"senderID,omitempty"`
+	Signature []byte                `json:"signature,omitempty"`
 }
 
 func (vc *ViewChange) Digest() string {

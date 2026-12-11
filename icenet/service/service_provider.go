@@ -197,17 +197,10 @@ func (sp *ServiceProvider) GetGenesisHash() common.Hash {
 	return common.Hash{}
 }
 
+// ApplyStorageAccounts rejects peer-supplied account snapshots: consensus account
+// state must be reconstructed by replaying canonical blocks, never copied from a peer.
 func (sp *ServiceProvider) ApplyStorageAccounts(accounts [][]byte) error {
-	if sp.vault == nil {
-		return fmt.Errorf("vault not initialized")
-	}
-	for _, blob := range accounts {
-		if len(blob) == 0 {
-			continue
-		}
-		sp.vault.Sync(blob)
-	}
-	return nil
+	return fmt.Errorf("account snapshot merge is disabled; sync canonical blocks instead")
 }
 
 func (sp *ServiceProvider) ApplyStorageContractCodes(blobs [][]byte) error {
