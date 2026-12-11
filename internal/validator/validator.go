@@ -10,10 +10,12 @@ import (
 	"sync"
 
 	"github.com/cerera/config"
+	"github.com/cerera/core/account"
 	"github.com/cerera/core/block"
 	"github.com/cerera/core/chain"
 	"github.com/cerera/core/common"
 	"github.com/cerera/core/crypto"
+	"github.com/cerera/core/params"
 	"github.com/cerera/core/pool"
 	"github.com/cerera/core/storage"
 	"github.com/cerera/core/types"
@@ -85,6 +87,7 @@ func (err decError) Error() string { return err.msg }
 type Validator interface {
 	GetVersion() string
 	ExecuteTransaction(tx types.GTransaction) error
+	SubmitFaucetMint(to types.Address, amount *big.Int) (common.Hash, error)
 	FindTransaction(hash common.Hash) *types.GTransaction
 	CreateTransaction(nonce uint64, addressTo types.Address, count float64, gas uint64, message string) (*types.GTransaction, error)
 	SetUp(chainId *big.Int)
@@ -116,9 +119,10 @@ type CoreValidator struct {
 	currentVersion string
 	chainID        int
 
-	pool    pool.TxPool
-	vault   *storage.D5Vault
-	txTable *storage.TxTable
+	pool          pool.TxPool
+	vault         *storage.D5Vault
+	txTable       *storage.TxTable
+	faucetAddress types.Address
 
 	blockVal *validation.BlockValidator
 	simMu    sync.Mutex
@@ -140,6 +144,10 @@ func NewValidator(ctx context.Context, cfg config.Config, vault *storage.D5Vault
 	if txTable == nil {
 		txTable = storage.NewTxTable()
 	}
+	var faucetAddress types.Address
+	if cfg.FAUCET.SignerAddress != "" {
+		faucetAddress = types.HexToAddress(cfg.FAUCET.SignerAddress)
+	}
 	v := &CoreValidator{
 		signatureKey:   p,
 		signer:         types.NewSimpleSigner(big.NewInt(int64(cfg.Chain.ChainID))),
@@ -149,6 +157,7 @@ func NewValidator(ctx context.Context, cfg config.Config, vault *storage.D5Vault
 		chainID:        cfg.Chain.ChainID,
 		vault:          vault,
 		txTable:        txTable,
+		faucetAddress:  faucetAddress,
 	}
 	v.SetUp(big.NewInt(int64(cfg.Chain.ChainID)))
 	v.initBlockValidator()
@@ -198,6 +207,59 @@ func (v *CoreValidator) ExecuteTransaction(tx types.GTransaction) error {
 	return err
 }
 
+// SubmitFaucetMint builds, signs, and enqueues an on-chain faucet transaction.
+// Only the node holding the configured faucet signer key can serve mints.
+func (v *CoreValidator) SubmitFaucetMint(to types.Address, amount *big.Int) (common.Hash, error) {
+	if v.faucetAddress.IsEmpty() {
+		return common.Hash{}, validation.ErrFaucetNotConfigured
+	}
+	if to.IsEmpty() {
+		return common.Hash{}, errors.New("recipient address required")
+	}
+	if v.currentAddress != v.faucetAddress || v.signatureKey == nil {
+		return common.Hash{}, fmt.Errorf("this node does not hold the faucet signer key %s", v.faucetAddress.Hex())
+	}
+	if amount == nil || amount.Sign() <= 0 || amount.Cmp(params.MinFaucetAmount) < 0 || amount.Cmp(params.MaxFaucetAmount) > 0 {
+		return common.Hash{}, fmt.Errorf("%w: %s", validation.ErrFaucetAmountOutOfRange, amount)
+	}
+	if err := v.vault.CheckFaucetCooldown(to); err != nil {
+		return common.Hash{}, err
+	}
+
+	nonce := uint64(1)
+	if acc := v.vault.Get(v.faucetAddress); acc != nil {
+		nonce = acc.Nonce
+	}
+	if v.pool == nil {
+		return common.Hash{}, errors.New("transaction pool is not initialized")
+	}
+	for _, ptx := range v.pool.GetPendingTransactions() {
+		if ptx.Type() != types.FaucetTxType {
+			continue
+		}
+		sender, err := validation.RecoverSender(v.signer, &ptx)
+		if err != nil || sender != v.faucetAddress {
+			continue
+		}
+		if ptx.To() != nil && *ptx.To() == to {
+			return common.Hash{}, errors.New("faucet request for this address is already pending in mempool")
+		}
+		if ptx.Nonce() >= nonce {
+			nonce = ptx.Nonce() + 1
+		}
+	}
+
+	tx, err := types.SignTx(types.NewFaucetTransaction(nonce, to, amount), v.signer, v.signatureKey)
+	if err != nil {
+		return common.Hash{}, fmt.Errorf("sign faucet tx: %w", err)
+	}
+	if err := v.pool.AddRawTransaction(tx); err != nil {
+		return common.Hash{}, err
+	}
+	v.vault.RecordFaucetRequest(to)
+	return tx.Hash(), nil
+}
+
 func (v *CoreValidator) applyTransaction(tx types.GTransaction, recordInChain bool) error {
 	if recordInChain && v.txTable != nil && v.txTable.Get(tx.Hash()) != -1 {
 		return nil
@@ -210,14 +272,23 @@ func (v *CoreValidator) applyTransaction(tx types.GTransaction, recordInChain bo
 
 	switch tx.Type() {
 	case types.FaucetTxType:
-		if tx.To() == nil {
-			valExecuteError.Inc()
-			return errors.New("faucet transaction missing recipient address")
-		}
-		if err := localVault.DropFaucet(*tx.To(), val, tx.Hash()); err != nil {
+		if err := validation.ValidateFaucetTx(v.signer, &tx, v.faucetAddress, localVault.Get(v.faucetAddress)); err != nil {
 			valExecuteError.Inc()
 			return err
 		}
+		if err := localVault.MintFaucet(*tx.To(), val, tx.Hash()); err != nil {
+			valExecuteError.Inc()
+			return err
+		}
+		faucetAcc := localVault.Get(v.faucetAddress)
+		if faucetAcc == nil {
+			faucetAcc = account.NewStateAccount(v.faucetAddress, 0, common.EmptyRootHash)
+		}
+		if faucetAcc.Status == 3 {
+			faucetAcc.Status = 0
+		}
+		faucetAcc.Nonce++
+		localVault.Put(v.faucetAddress, faucetAcc)
 
 	case types.CoinbaseTxType:
 		if tx.To() == nil {
@@ -408,7 +479,7 @@ func (v *CoreValidator) UpdateTxTree(tx *types.GTransaction, bIndex int) {
 }
 
 func (v *CoreValidator) ValidateRawTransaction(tx types.GTransaction) bool {
-	if err := validation.ValidateMempoolTx(v.signer, tx, v.vault, v.txTable); err != nil {
+	if err := validation.ValidateMempoolTx(v.signer, tx, v.vault, v.txTable, v.faucetAddress); err != nil {
 		valTxRejected.Inc()
 		vlogger.Debugw("mempool tx rejected", "hash", tx.Hash(), "err", err)
 		return false
@@ -456,9 +527,6 @@ func (v *CoreValidator) simulateBlockStateRoot(b *block.Block) (common.Hash, err
 	defer vault.RestoreAccounts(snap)
 
 	vault.RestoreBaseline()
-	if err := vault.ReplayFaucetMints(); err != nil {
-		return common.Hash{}, fmt.Errorf("replay faucet: %w", err)
-	}
 	if v.Chain != nil {
 		for _, blk := range v.Chain.GetData() {
 			if blk == nil || blk.Head == nil || blk.Head.Height == 0 {
@@ -469,9 +537,6 @@ func (v *CoreValidator) simulateBlockStateRoot(b *block.Block) (common.Hash, err
 			}
 			for i := range blk.Transactions {
 				tx := blk.Transactions[i]
-				if tx.Type() == types.FaucetTxType {
-					continue
-				}
 				if err := v.applyTransaction(tx, false); err != nil {
 					return common.Hash{}, fmt.Errorf("replay block %d: %w", blk.Head.Height, err)
 				}
@@ -481,9 +546,6 @@ func (v *CoreValidator) simulateBlockStateRoot(b *block.Block) (common.Hash, err
 
 	for i := range b.Transactions {
 		tx := b.Transactions[i]
-		if tx.Type() == types.FaucetTxType {
-			continue
-		}
 		if err := v.applyTransaction(tx, false); err != nil {
 			return common.Hash{}, fmt.Errorf("block %d tx %s: %w", b.Head.Height, tx.Hash().Hex(), err)
 		}
@@ -498,9 +560,6 @@ func (v *CoreValidator) ReplayChain(blocks []*block.Block) error {
 		return errors.New("vault not initialized")
 	}
 	vault.RestoreBaseline()
-	if err := vault.ReplayFaucetMints(); err != nil {
-		return fmt.Errorf("replay faucet: %w", err)
-	}
 	if v.txTable != nil {
 		v.txTable.Reset()
 	}
@@ -511,9 +570,6 @@ func (v *CoreValidator) ReplayChain(blocks []*block.Block) error {
 		idx := int(b.Head.Index)
 		for i := range b.Transactions {
 			tx := b.Transactions[i]
-			if tx.Type() == types.FaucetTxType {
-				continue
-			}
 			if err := v.applyTransaction(tx, true); err != nil {
 				return fmt.Errorf("replay block %d tx %s: %w", b.Head.Height, tx.Hash().Hex(), err)
 			}

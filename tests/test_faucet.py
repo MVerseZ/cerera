@@ -13,13 +13,13 @@ def test_faucet():
     # URL API
     api_url = "http://localhost:1337/app"
     
-    # Тестовый адрес
-    test_address = "0x1234567890abcdef1234567890abcdef12345678"
+    # Тестовый адрес (32 байта)
+    test_address = "0x1234567890abcdef1234567890abcdef12345678000000000000000000000001"
     test_amount = 100.0
     
     # Создаем запрос
     data_req = {
-        "method": "faucet",
+        "method": "cerera.account.faucet",
         "jsonrpc": "2.0",
         "id": random.randint(1000, 9999),
         "params": [test_address, test_amount]

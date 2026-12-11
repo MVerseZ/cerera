@@ -125,7 +125,16 @@ func (tx *GTransaction) MarshalJSON() ([]byte, error) {
 		output.GasPrice = &gasPrice
 		value := DecimalBig(*itx.Value)
 		output.Value = &value
+		output.Data = (*common.Bytes)(&itx.Data)
+		output.Dna = (*common.Bytes)(&itx.Dna)
 		output.Time = tx.GetTime()
+		output.Payload = (*common.Bytes)(&itx.Payload)
+		var r, s, v = tx.RawSignatureValues()
+		if r != nil && s != nil && v != nil {
+			output.R = (*Big)(r)
+			output.S = (*Big)(s)
+			output.V = (*Big)(v)
+		}
 	default:
 		fmt.Printf("Unknown transaction type: %T\r\n", itx)
 	}
@@ -246,10 +255,28 @@ func (tx *GTransaction) unmarshalFromNewFormat(dec txJSONInput) error {
 		}
 		itx.Value = (*big.Int)(dec.Value)
 
+		if dec.Data != nil {
+			itx.Data = *dec.Data
+		}
+		if dec.Dna != nil {
+			itx.Dna = *dec.Dna
+		}
+		if dec.Payload != nil {
+			itx.Payload = *dec.Payload
+		}
 		if dec.Time != nil {
 			itx.Time = dec.Time.UTC()
 		} else {
 			itx.Time = time.Now().UTC()
+		}
+		if dec.R != nil {
+			itx.R = (*big.Int)(dec.R)
+		}
+		if dec.S != nil {
+			itx.S = (*big.Int)(dec.S)
+		}
+		if dec.V != nil {
+			itx.V = (*big.Int)(dec.V)
 		}
 	case CoinbaseTxType:
 		var itx CBTransaction
@@ -427,6 +454,15 @@ func (tx *GTransaction) UnmarshalJSON(input []byte) error {
 		itx.Value = (*big.Int)(dec.Value)
 
 		itx.Time = dec.Time.UTC()
+		if dec.R != nil {
+			itx.R = (*big.Int)(dec.R)
+		}
+		if dec.S != nil {
+			itx.S = (*big.Int)(dec.S)
+		}
+		if dec.V != nil {
+			itx.V = (*big.Int)(dec.V)
+		}
 	case CoinbaseTxType:
 		var itx CBTransaction
 		inner = &itx

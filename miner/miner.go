@@ -505,10 +505,6 @@ func (m *miner) applyBlock(b *block.Block) {
 	executed := 0
 	for i := range b.Transactions {
 		tx := b.Transactions[i]
-		// Faucet RPC already credits the account; do not apply it twice if it lands in a block.
-		if tx.Type() == types.FaucetTxType {
-			continue
-		}
 		if err := m.valid.ExecuteTransaction(tx); err != nil {
 			minerLogger().Errorw("[MINER] failed to execute tx",
 				"tx", tx.Hash(),
@@ -534,7 +530,7 @@ func (m *miner) clearProcessedTransactions(txs []types.GTransaction) {
 	}
 	for i := range txs {
 		txType := txs[i].Type()
-		if txType == types.CoinbaseTxType || txType == types.FaucetTxType {
+		if txType == types.CoinbaseTxType {
 			continue
 		}
 		// ExecuteTransaction already removes successful txs; ignore "not in mempool".

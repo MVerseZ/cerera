@@ -105,7 +105,7 @@
 │ 8. ExecuteTransaction()                                          │
 │    internal/cerera/validator/validator.go:189                    │
 │    - Определяет тип транзакции:                                │
-│      * FaucetTxType → DropFaucet()                              │
+│      * FaucetTxType → ValidateFaucetTx() + MintFaucet()         │
 │      * CoinbaseTxType → RewardMiner()                           │
 │      * LegacyTxType → обычная транзакция                       │
 │    - Для LegacyTxType:                                          │

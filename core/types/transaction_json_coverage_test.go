@@ -73,3 +73,41 @@ func TestUnifiedTransactionJSONValidationAndTypes(t *testing.T) {
 	}
 
 }
+
+func TestSignedFaucetTxJSONRoundTrip(t *testing.T) {
+	key, err := GenerateAccount()
+	if err != nil {
+		t.Fatalf("GenerateAccount: %v", err)
+	}
+	signer := NewSimpleSigner(big.NewInt(133707331))
+	to := HexToAddress("0x2000000000000000000000000000000000000000000000000000000000000002")
+	signed, err := SignTx(NewFaucetTransaction(1, to, big.NewInt(100)), signer, key)
+	if err != nil {
+		t.Fatalf("SignTx: %v", err)
+	}
+	if !signed.IsSigned() {
+		t.Fatal("signed faucet tx must report IsSigned() == true")
+	}
+
+	data, err := json.Marshal(signed)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	var decoded GTransaction
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if decoded.Hash() != signed.Hash() {
+		t.Fatalf("hash changed across JSON round trip: %s vs %s", decoded.Hash().Hex(), signed.Hash().Hex())
+	}
+	if !decoded.IsSigned() {
+		t.Fatal("decoded faucet tx lost its signature")
+	}
+	sender, err := Sender(signer, &decoded)
+	if err != nil {
+		t.Fatalf("Sender: %v", err)
+	}
+	if sender != PubkeyToAddress(key.PublicKey()) {
+		t.Fatalf("sender = %s, want %s", sender.Hex(), PubkeyToAddress(key.PublicKey()).Hex())
+	}
+}

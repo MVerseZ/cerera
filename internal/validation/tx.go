@@ -8,6 +8,7 @@ import (
 	"math/big"
 
 	"github.com/cerera/core/account"
+	"github.com/cerera/core/params"
 	"github.com/cerera/core/storage"
 	"github.com/cerera/core/types"
 	"github.com/cerera/pallada"
@@ -15,14 +16,17 @@ import (
 )
 
 var (
-	ErrTxUnsigned         = errors.New("transaction is not signed")
-	ErrTxInvalidSender    = errors.New("transaction sender mismatch")
-	ErrTxAlreadyInChain   = errors.New("transaction already in chain")
-	ErrTxTypeNotAllowed   = errors.New("transaction type not allowed in mempool")
-	ErrTxMissingRecipient = errors.New("transaction missing recipient")
-	ErrTxInsufficientBal  = errors.New("insufficient balance")
-	ErrTxGasTooLow        = errors.New("gas below minimum")
-	ErrTxBadNonce         = errors.New("invalid transaction nonce")
+	ErrTxUnsigned             = errors.New("transaction is not signed")
+	ErrTxInvalidSender        = errors.New("transaction sender mismatch")
+	ErrTxAlreadyInChain       = errors.New("transaction already in chain")
+	ErrTxTypeNotAllowed       = errors.New("transaction type not allowed in mempool")
+	ErrTxMissingRecipient     = errors.New("transaction missing recipient")
+	ErrTxInsufficientBal      = errors.New("insufficient balance")
+	ErrTxGasTooLow            = errors.New("gas below minimum")
+	ErrTxBadNonce             = errors.New("invalid transaction nonce")
+	ErrFaucetNotConfigured    = errors.New("faucet signer is not configured")
+	ErrFaucetUnauthorized     = errors.New("unauthorized faucet signer")
+	ErrFaucetAmountOutOfRange = errors.New("faucet amount out of range")
 )
 
 // ValidateLegacyTx checks balance, gas, nonce, and recipient for a legacy transfer.
@@ -58,19 +62,72 @@ func RecoverSender(signer types.Signer, tx *types.GTransaction) (types.Address, 
 	return types.Sender(signer, tx)
 }
 
+// ValidateFaucetTx checks the deterministic rules for a faucet mint transaction
+// against the current canonical faucet account state.
+func ValidateFaucetTx(signer types.Signer, tx *types.GTransaction, authorizedFaucet types.Address, faucetAcc *account.StateAccount) error {
+	if tx == nil || tx.Type() != types.FaucetTxType {
+		return fmt.Errorf("expected faucet transaction")
+	}
+	if authorizedFaucet.IsEmpty() {
+		return ErrFaucetNotConfigured
+	}
+	if tx.To() == nil {
+		return ErrTxMissingRecipient
+	}
+	val := tx.Value()
+	if val == nil || val.Sign() <= 0 || val.Cmp(params.MinFaucetAmount) < 0 || val.Cmp(params.MaxFaucetAmount) > 0 {
+		return fmt.Errorf("%w: %s", ErrFaucetAmountOutOfRange, val)
+	}
+	sender, err := RecoverSender(signer, tx)
+	if err != nil {
+		return err
+	}
+	if sender != authorizedFaucet {
+		return fmt.Errorf("%w: got %s, want %s", ErrFaucetUnauthorized, sender.Hex(), authorizedFaucet.Hex())
+	}
+	expectedNonce := uint64(1)
+	if faucetAcc != nil {
+		expectedNonce = faucetAcc.Nonce
+	}
+	if tx.Nonce() != expectedNonce {
+		return fmt.Errorf("%w: got %d, want %d", ErrTxBadNonce, tx.Nonce(), expectedNonce)
+	}
+	return nil
+}
+
 // ValidateMempoolTx applies admission rules for transactions entering the mempool or P2P.
-func ValidateMempoolTx(signer types.Signer, tx types.GTransaction, vault *storage.D5Vault, txTable *storage.TxTable) error {
+func ValidateMempoolTx(signer types.Signer, tx types.GTransaction, vault *storage.D5Vault, txTable *storage.TxTable, authorizedFaucet types.Address) error {
+	if vault == nil {
+		return errors.New("vault not initialized")
+	}
+	if txTable != nil && txTable.Get(tx.Hash()) != -1 {
+		return ErrTxAlreadyInChain
+	}
+
 	switch tx.Type() {
+	case types.FaucetTxType:
+		if err := ValidateFaucetTx(signer, &tx, authorizedFaucet, vault.Get(authorizedFaucet)); err != nil {
+			return err
+		}
+		sender, err := RecoverSender(signer, &tx)
+		if err != nil {
+			return err
+		}
+		tx.SetFrom(sender)
+		var expected uint64 = 1
+		if acc := vault.Get(authorizedFaucet); acc != nil {
+			expected = acc.Nonce
+		}
+		if tx.Nonce() < expected {
+			return fmt.Errorf("%w: got %d, want >= %d", ErrTxBadNonce, tx.Nonce(), expected)
+		}
+		return nil
 	case types.LegacyTxType:
 		// allowed
-	case types.FaucetTxType, types.CoinbaseTxType, types.AppTxType:
+	case types.CoinbaseTxType, types.AppTxType:
 		return ErrTxTypeNotAllowed
 	default:
 		return fmt.Errorf("unknown transaction type: %d", tx.Type())
-	}
-
-	if txTable != nil && txTable.Get(tx.Hash()) != -1 {
-		return ErrTxAlreadyInChain
 	}
 
 	sender, err := RecoverSender(signer, &tx)
@@ -79,9 +136,6 @@ func ValidateMempoolTx(signer types.Signer, tx types.GTransaction, vault *storag
 	}
 	tx.SetFrom(sender)
 
-	if vault == nil {
-		return errors.New("vault not initialized")
-	}
 	// Exact nonce is required when applying txs in order. Mempool admission
 	// must allow acc.Nonce, acc.Nonce+1, ... so several sends can queue.
 	if err := ValidateLegacyTx(vault, tx, sender, false); err != nil {

@@ -31,8 +31,8 @@ func TestValidateMempoolTx_AllowsQueuedNonce(t *testing.T) {
 	}
 	sender := types.PubkeyToAddress(key.PublicKey())
 	receiver := types.HexToAddress("0x2000000000000000000000000000000000000000000000000000000000000002")
-	if err := vault.DropFaucet(sender, types.FloatToBigInt(10), common.BytesToHash([]byte("faucet_queued"))); err != nil {
-		t.Fatalf("DropFaucet: %v", err)
+	if err := vault.MintFaucet(sender, types.FloatToBigInt(10), common.BytesToHash([]byte("faucet_queued"))); err != nil {
+		t.Fatalf("MintFaucet: %v", err)
 	}
 
 	signer := types.NewSimpleSigner(big.NewInt(11))
@@ -48,7 +48,7 @@ func TestValidateMempoolTx_AllowsQueuedNonce(t *testing.T) {
 		if err != nil {
 			t.Fatalf("sign tx %d: %v", i, err)
 		}
-		if err := ValidateMempoolTx(signer, *signed, vault, nil); err != nil {
+		if err := ValidateMempoolTx(signer, *signed, vault, nil, types.Address{}); err != nil {
 			t.Fatalf("queued nonce %d rejected: %v", nonce, err)
 		}
 	}
@@ -61,7 +61,7 @@ func TestValidateMempoolTx_AllowsQueuedNonce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sign stale: %v", err)
 	}
-	if err := ValidateMempoolTx(signer, *signedStale, vault, nil); err == nil {
+	if err := ValidateMempoolTx(signer, *signedStale, vault, nil, types.Address{}); err == nil {
 		t.Fatal("expected stale nonce to be rejected")
 	}
 }

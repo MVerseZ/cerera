@@ -69,3 +69,26 @@ func TestBlockValidator_ValidateContent_GasUsedMismatch(t *testing.T) {
 		t.Fatal("expected gasUsed mismatch error")
 	}
 }
+
+func TestBlockValidator_ValidateContent_MaxFaucetTxs(t *testing.T) {
+	miner := types.HexToAddress("0x94F369F35D4323dF9980eDF0E1bEdb882C4705e984Bb01aceE5B80F4b6Ad1A81a976278d1245dC6863CfF8ec7F99b5B6")
+	to := types.HexToAddress("0x2000000000000000000000000000000000000000000000000000000000000002")
+	head := &block.Header{
+		GasLimit: 750000,
+		Height:   1,
+		ChainId:  11,
+		Node:     miner,
+		Root:     common.EmptyRootHash,
+	}
+	cb := coinbase.CreateCoinBaseTransation(1, miner, 0)
+	b := block.NewBlock(head)
+	for i := 0; i < MaxFaucetTxPerBlock+1; i++ {
+		b.Transactions = append(b.Transactions, *types.NewFaucetTransaction(uint64(i+1), to, types.FloatToBigInt(10)))
+	}
+	b.Transactions = append(b.Transactions, cb)
+
+	bv := &BlockValidator{ChainID: 11, Signer: types.NewSimpleSigner(big.NewInt(11))}
+	if err := bv.ValidateContent(b); err == nil {
+		t.Fatal("expected error when block exceeds MaxFaucetTxPerBlock")
+	}
+}

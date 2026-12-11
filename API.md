@@ -222,10 +222,12 @@ Requests tokens from the faucet.
 ```json
 {
   "jsonrpc": "2.0",
-  "result": "Faucet successful",
+  "result": "0x9f2c...e41b",
   "id": 1
 }
 ```
+
+Returns the hash of the signed on-chain `FaucetTxType` transaction. The recipient balance is credited once a miner includes the transaction in a block. Only the node configured with `FAUCET.SignerAddress` and its private key can serve faucet requests; other nodes should set `FAUCET.Enabled: false`.
 
 **Note:** Amount can be provided as a decimal string (e.g., `"10.5"`) or as a float number.
 
@@ -1075,7 +1077,8 @@ Common error messages:
 - `"negative gas or value"` - Invalid gas or amount value
 - `"message too long"` - Message exceeds 1024 characters
 - `"Error while verify"` - Account verification failed
-- `"Faucet successful"` - Faucet operation succeeded (not an error)
+- `"faucet signer is not configured"` - Node is not configured as a faucet signer
+- `"faucet cooldown period not expired"` - Recipient must wait before requesting again
 
 ## Service Registry Implementation
 

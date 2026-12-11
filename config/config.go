@@ -65,6 +65,9 @@ type FaucetConfig struct {
 	MinAmount     float64 // minimum amount per request (CER); 0 keeps the built-in default
 	MaxAmount     float64 // maximum amount per request (CER); 0 keeps the built-in default
 	CooldownHours float64 // per-address cooldown between requests, in hours; 0 keeps the built-in default
+	// SignerAddress is the hex address authorized to sign on-chain faucet mint
+	// transactions. Only the node holding this key serves the faucet RPC.
+	SignerAddress string
 }
 
 // IsEnabled reports whether the faucet RPC is enabled. A nil config or a nil
@@ -74,6 +77,7 @@ func (f *FaucetConfig) IsEnabled() bool {
 }
 
 func boolPtr(b bool) *bool { return &b }
+
 type HttpSecConfig struct {
 	TLS            bool
 	AllowedOrigins []string

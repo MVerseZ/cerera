@@ -62,9 +62,6 @@ func New(cfg *config.Config, ctx context.Context, mode, port string, httpPort in
 		return nil, fmt.Errorf("failed to init vault: %w", err)
 	}
 	vault.SetEventPublisher(bus)
-	if err := rpc.RegisterVault(registry, vault, &cfg.FAUCET); err != nil {
-		return nil, fmt.Errorf("register vault RPC service: %w", err)
-	}
 
 	bc, err := chain.Mold(cfg)
 	if err != nil {
@@ -116,6 +113,9 @@ func New(cfg *config.Config, ctx context.Context, mode, port string, httpPort in
 
 	validatorInst.SetPool(mempool)
 	validatorInst.SetChain(bc)
+	if err := rpc.RegisterVault(registry, vault, &cfg.FAUCET, validatorInst); err != nil {
+		return nil, fmt.Errorf("register vault RPC service: %w", err)
+	}
 
 	mempool.SetTxValidator(func(tx *types.GTransaction) bool {
 		return validatorInst.ValidateRawTransaction(*tx)
@@ -142,9 +142,6 @@ func New(cfg *config.Config, ctx context.Context, mode, port string, httpPort in
 	ice.SetServiceProvider(sp)
 
 	ice.AttachBlockValidator(blockVal)
-	ice.SetTxValidator(func(tx *types.GTransaction) bool {
-		return validatorInst.ValidateRawTransaction(*tx)
-	})
 	ice.SetTxSubmitter(mempool.AddRawTransaction)
 	ice.SetVault(vault)
 

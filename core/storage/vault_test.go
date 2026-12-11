@@ -229,8 +229,8 @@ func TestD5Vault_UpdateBalance(t *testing.T) {
 	}
 
 	d5Vault := vault.(*D5Vault)
-	if err := d5Vault.DropFaucet(*fromAddr, types.FloatToBigInt(100.0), common.Hash{0x9}); err != nil {
-		t.Fatalf("DropFaucet: %v", err)
+	if err := d5Vault.MintFaucet(*fromAddr, types.FloatToBigInt(100.0), common.Hash{0x9}); err != nil {
+		t.Fatalf("MintFaucet: %v", err)
 	}
 
 	fromAccount := vault.Get(*fromAddr)
@@ -256,7 +256,7 @@ func TestD5Vault_UpdateBalance(t *testing.T) {
 	}
 }
 
-func TestD5Vault_DropFaucet(t *testing.T) {
+func TestD5Vault_MintFaucet(t *testing.T) {
 	cfg := createTestConfig()
 	vault, err := NewD5Vault(context.Background(), cfg)
 	if err != nil {
@@ -274,18 +274,18 @@ func TestD5Vault_DropFaucet(t *testing.T) {
 	txHash := common.Hash{0x4, 0x5, 0x6}
 
 	d5Vault := vault.(*D5Vault)
-	if err := d5Vault.DropFaucet(*toAddr, faucetAmount, txHash); err != nil {
-		t.Errorf("DropFaucet() error = %v", err)
+	if err := d5Vault.MintFaucet(*toAddr, faucetAmount, txHash); err != nil {
+		t.Errorf("MintFaucet() error = %v", err)
 	}
 
 	toAccount = vault.Get(*toAddr)
 	expectedTo := new(big.Int).Add(initialToBalance, faucetAmount)
 	if toAccount.GetBalance() != types.BigIntToFloat(expectedTo) {
-		t.Errorf("DropFaucet() to balance = %v, want %v", toAccount.GetBalance(), types.BigIntToFloat(expectedTo))
+		t.Errorf("MintFaucet() to balance = %v, want %v", toAccount.GetBalance(), types.BigIntToFloat(expectedTo))
 	}
 }
 
-func TestD5Vault_DropFaucetWithLimits(t *testing.T) {
+func TestD5Vault_MintFaucetWithLimits(t *testing.T) {
 	cfg := createTestConfig()
 	vault, err := NewD5Vault(context.Background(), cfg)
 	if err != nil {
@@ -301,35 +301,35 @@ func TestD5Vault_DropFaucetWithLimits(t *testing.T) {
 	txHash := common.Hash{0x4, 0x5, 0x6}
 
 	t.Run("valid_faucet_request", func(t *testing.T) {
-		if err := d5Vault.DropFaucet(*toAddr, types.FloatToBigInt(100.0), txHash); err != nil {
-			t.Errorf("DropFaucet() error = %v", err)
+		if err := d5Vault.MintFaucet(*toAddr, types.FloatToBigInt(100.0), txHash); err != nil {
+			t.Errorf("MintFaucet() error = %v", err)
 		}
 	})
 
 	t.Run("amount_below_minimum", func(t *testing.T) {
-		err := d5Vault.DropFaucet(*toAddr, types.FloatToBigInt(0.5), txHash)
+		err := d5Vault.MintFaucet(*toAddr, types.FloatToBigInt(0.5), txHash)
 		if err == nil {
-			t.Error("DropFaucet() should fail for amount below minimum")
+			t.Error("MintFaucet() should fail for amount below minimum")
 		} else if !strings.Contains(err.Error(), "below minimum") {
-			t.Errorf("DropFaucet() error message should contain 'below minimum', got: %v", err)
+			t.Errorf("MintFaucet() error message should contain 'below minimum', got: %v", err)
 		}
 	})
 
 	t.Run("amount_above_maximum", func(t *testing.T) {
-		err := d5Vault.DropFaucet(*toAddr, types.FloatToBigInt(2000.0), txHash)
+		err := d5Vault.MintFaucet(*toAddr, types.FloatToBigInt(2000.0), txHash)
 		if err == nil {
-			t.Error("DropFaucet() should fail for amount above maximum")
+			t.Error("MintFaucet() should fail for amount above maximum")
 		} else if !strings.Contains(err.Error(), "exceeds maximum") {
-			t.Errorf("DropFaucet() error message should contain 'exceeds maximum', got: %v", err)
+			t.Errorf("MintFaucet() error message should contain 'exceeds maximum', got: %v", err)
 		}
 	})
 
 	t.Run("cooldown_period", func(t *testing.T) {
-		err := d5Vault.DropFaucet(*toAddr, types.FloatToBigInt(100.0), txHash)
-		if err == nil {
-			t.Error("DropFaucet() should fail due to cooldown period")
+		d5Vault.RecordFaucetRequest(*toAddr)
+		if err := d5Vault.CheckFaucetCooldown(*toAddr); err == nil {
+			t.Error("CheckFaucetCooldown() should fail due to cooldown period")
 		} else if !strings.Contains(err.Error(), "cooldown") {
-			t.Errorf("DropFaucet() error message should contain 'cooldown', got: %v", err)
+			t.Errorf("CheckFaucetCooldown() error message should contain 'cooldown', got: %v", err)
 		}
 	})
 }

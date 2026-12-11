@@ -13,6 +13,7 @@ import (
 	"github.com/cerera/core/common"
 	"github.com/cerera/core/types"
 	"github.com/cerera/internal/coinbase"
+	"github.com/cerera/internal/validation"
 )
 
 const cancelCheckInterval = 64
@@ -212,6 +213,7 @@ func (w *Worker) createNewBlock(data *Task) *block.Block {
 	// Фильтруем транзакции по GasLimit: добавляем только те, которые помещаются в лимит
 	var totalGasUsed uint64
 	var selectedTxs []types.GTransaction
+	faucetCount := 0
 
 	for _, tx := range transactions {
 		txType := tx.Type()
@@ -223,8 +225,12 @@ func (w *Worker) createNewBlock(data *Task) *block.Block {
 			continue
 		}
 
-		// Faucet-транзакции не учитываются в GasUsed, но добавляются в блок.
+		// Faucet-транзакции не учитываются в GasUsed, но ограничены лимитом на блок.
 		if txType == types.FaucetTxType {
+			if faucetCount >= validation.MaxFaucetTxPerBlock {
+				continue
+			}
+			faucetCount++
 			selectedTxs = append(selectedTxs, *tx)
 			continue
 		}

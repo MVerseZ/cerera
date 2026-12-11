@@ -276,13 +276,6 @@ func (ice *Ice) SetForkDetector(det *fork.Detector) {
 	ice.mu.Unlock()
 }
 
-// SetTxValidator wires mempool admission checks for inbound P2P transactions.
-func (ice *Ice) SetTxValidator(fn func(*types.GTransaction) bool) {
-	if ice.PubSub != nil {
-		ice.PubSub.SetTxValidator(fn)
-	}
-}
-
 // SetTxSubmitter wires accepted inbound P2P transactions into the node's mempool.
 func (ice *Ice) SetTxSubmitter(submit func(*types.GTransaction) error) {
 	ice.mu.Lock()

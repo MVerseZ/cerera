@@ -106,7 +106,6 @@ type PubSubManager struct {
 
 	// Validation functions
 	validateBlock func(*block.Block) bool
-	validateTx    func(*types.GTransaction) bool
 }
 
 // NewPubSubManager creates a new pubsub manager
@@ -350,19 +349,6 @@ func (psm *PubSubManager) handleTxs() {
 				continue
 			}
 
-			// Validate tx if validator is set
-			psm.callbacksMu.RLock()
-			validateTx := psm.validateTx
-			psm.callbacksMu.RUnlock()
-			if validateTx != nil && !validateTx(txMsg.Tx) {
-				iceLogger().Warnw("Transaction validation failed", "hash", txMsg.Hash)
-				if psm.onTxRejected != nil {
-					psm.onTxRejected(msg.ReceivedFrom, "transaction validation failed")
-				}
-				continue
-			}
-
-			// Call callback
 			if psm.onTx != nil {
 				psm.onTx(txMsg.Tx, msg.ReceivedFrom)
 			}
@@ -684,13 +670,6 @@ func (psm *PubSubManager) SetOnAccount(callback func([]byte, peer.ID)) {
 // SetBlockValidator sets the block validation function
 func (psm *PubSubManager) SetBlockValidator(validator func(*block.Block) bool) {
 	psm.validateBlock = validator
-}
-
-// SetTxValidator sets the transaction validation function
-func (psm *PubSubManager) SetTxValidator(validator func(*types.GTransaction) bool) {
-	psm.callbacksMu.Lock()
-	defer psm.callbacksMu.Unlock()
-	psm.validateTx = validator
 }
 
 // GetBlocksTopic returns the blocks topic

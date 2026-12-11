@@ -17,8 +17,8 @@ import (
 	"github.com/cerera/core/account"
 	"github.com/cerera/core/common"
 	"github.com/cerera/core/events"
-	"github.com/cerera/core/types"
 	"github.com/cerera/core/params"
+	"github.com/cerera/core/types"
 	"github.com/cerera/internal/logger"
 	"golang.org/x/crypto/blake2b"
 
@@ -99,7 +99,6 @@ type D5Vault struct {
 	Service_Name string
 
 	faucetLastRequest map[types.Address]time.Time
-	faucetMints       []faucetMint
 	faucetMu          sync.RWMutex
 
 	db   *pogreb.DB
@@ -1009,34 +1008,7 @@ func (v *D5Vault) Exec(method string, params []any) any {
 	case "getInfo":
 		return "Not implemented"
 	case "faucet":
-		addrStr, ok1 := params[0].(string)
-		if !ok1 {
-			return ErrErrorParsingParameters.Error()
-		}
-
-		addr := types.HexToAddress(addrStr)
-		var amountBigInt *big.Int
-		// Prefer exact decimal as string in params[1]
-		if s, ok := params[1].(string); ok {
-			dust, err := types.DecimalStringToDust(s)
-			if err != nil {
-				return err.Error()
-			}
-			amountBigInt = dust
-		} else if f, ok := params[1].(float64); ok {
-			amountBigInt = common.FloatToBigInt(f)
-		} else {
-			return ErrErrorParsingAmount.Error()
-		}
-
-		// Create a dummy transaction hash for faucet
-		txHash := common.BytesToHash([]byte("faucet_" + addrStr))
-
-		err := v.DropFaucet(addr, amountBigInt, txHash)
-		if err != nil {
-			return err.Error()
-		}
-		return "Faucet successful"
+		return "use cerera.account.faucet JSON-RPC method to submit an on-chain faucet transaction"
 	case "inputs":
 		addr, ok1 := params[0].(string)
 		if !ok1 {

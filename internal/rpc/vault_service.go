@@ -12,9 +12,14 @@ import (
 	"github.com/cerera/internal/service"
 )
 
+// FaucetMinter signs and enqueues on-chain faucet mint transactions.
+type FaucetMinter interface {
+	SubmitFaucetMint(to types.Address, amount *big.Int) (common.Hash, error)
+}
+
 // VaultMethods returns JSON-RPC handlers for the vault service.
-// faucetCfg gates the faucet method and its limits; nil means enabled (default).
-func VaultMethods(v *storage.D5Vault, faucetCfg *config.FaucetConfig) map[string]service.RPCHandler {
+// faucetCfg gates the faucet method; minter submits on-chain faucet transactions.
+func VaultMethods(v *storage.D5Vault, faucetCfg *config.FaucetConfig, minter FaucetMinter) map[string]service.RPCHandler {
 	return map[string]service.RPCHandler{
 		"getAll": func(ctx context.Context, params []any) (any, error) {
 			return v.GetAll(), nil
@@ -123,12 +128,14 @@ func VaultMethods(v *storage.D5Vault, faucetCfg *config.FaucetConfig) map[string
 			} else {
 				return nil, fmt.Errorf("amount must be string or number")
 			}
-			txHash := common.BytesToHash([]byte("faucet_" + addrStr))
-			err := v.DropFaucet(addr, amountBigInt, txHash)
+			if minter == nil || faucetCfg == nil || faucetCfg.SignerAddress == "" {
+				return nil, fmt.Errorf("faucet signer is not configured on this node")
+			}
+			txHash, err := minter.SubmitFaucetMint(addr, amountBigInt)
 			if err != nil {
 				return nil, err
 			}
-			return "Faucet successful", nil
+			return txHash.Hex(), nil
 		},
 		"inputs": func(ctx context.Context, params []any) (any, error) {
 			if len(params) < 1 {
@@ -151,6 +158,6 @@ func VaultMethods(v *storage.D5Vault, faucetCfg *config.FaucetConfig) map[string
 }
 
 // RegisterVault registers vault RPC handlers on the service registry.
-func RegisterVault(reg *service.Registry, v *storage.D5Vault, faucetCfg *config.FaucetConfig) error {
-	return reg.Register(service.NewService(service.VAULT_SERVICE_NAME, VaultMethods(v, faucetCfg)))
+func RegisterVault(reg *service.Registry, v *storage.D5Vault, faucetCfg *config.FaucetConfig, minter FaucetMinter) error {
+	return reg.Register(service.NewService(service.VAULT_SERVICE_NAME, VaultMethods(v, faucetCfg, minter)))
 }

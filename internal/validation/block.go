@@ -9,6 +9,9 @@ import (
 	"github.com/cerera/core/types"
 )
 
+// MaxFaucetTxPerBlock bounds zero-fee faucet mint transactions in a single block.
+const MaxFaucetTxPerBlock = 32
+
 // BlockValidator performs structural, PoW, and state-root checks on blocks.
 type BlockValidator struct {
 	ChainID          int
@@ -65,6 +68,7 @@ func (bv *BlockValidator) ValidateContent(b *block.Block) error {
 		return err
 	}
 	coinbaseCount := 0
+	faucetCount := 0
 	var gasSum uint64
 	for i := range txs {
 		if txs[i].Type() == types.CoinbaseTxType {
@@ -78,7 +82,10 @@ func (bv *BlockValidator) ValidateContent(b *block.Block) error {
 		case types.LegacyTxType:
 			gasSum += uint64(txs[i].Gas())
 		case types.FaucetTxType:
-			// allowed in blocks
+			faucetCount++
+			if faucetCount > MaxFaucetTxPerBlock {
+				return fmt.Errorf("too many faucet transactions in block: %d (max %d)", faucetCount, MaxFaucetTxPerBlock)
+			}
 		default:
 			return fmt.Errorf("unsupported transaction type %d in block", txs[i].Type())
 		}

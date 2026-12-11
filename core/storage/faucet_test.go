@@ -9,7 +9,7 @@ import (
 	"github.com/cerera/core/types"
 )
 
-func TestReplayFaucetMints_AfterRestoreBaseline(t *testing.T) {
+func TestMintFaucetAndCooldown(t *testing.T) {
 	cfg := &config.Config{
 		IN_MEM: true,
 		NetCfg: config.NetworkConfig{
@@ -25,26 +25,21 @@ func TestReplayFaucetMints_AfterRestoreBaseline(t *testing.T) {
 
 	to := types.HexToAddress("0x1000000000000000000000000000000000000000000000000000000000000001")
 	amount := types.FloatToBigInt(10)
-	if err := v.DropFaucet(to, amount, common.BytesToHash([]byte("faucet_test"))); err != nil {
-		t.Fatalf("DropFaucet: %v", err)
+	if err := v.MintFaucet(to, amount, common.BytesToHash([]byte("faucet_test"))); err != nil {
+		t.Fatalf("MintFaucet: %v", err)
 	}
 	if got := v.Get(to); got == nil || got.GetBalanceBI().Cmp(amount) != 0 {
-		t.Fatalf("live faucet balance missing")
+		t.Fatalf("minted faucet balance missing")
+	}
+	if acc := v.Get(to); acc.Status == 3 {
+		t.Fatal("faucet recipient must be a consensus account, not OP_ACC_NODE")
 	}
 
-	v.RestoreBaseline()
-	if acc := v.Get(to); acc != nil && acc.GetBalanceBI().Sign() != 0 {
-		t.Fatalf("baseline still has faucet credit: %s", acc.GetBalanceBI())
+	if err := v.CheckFaucetCooldown(to); err != nil {
+		t.Fatalf("unexpected cooldown before request: %v", err)
 	}
-
-	if err := v.ReplayFaucetMints(); err != nil {
-		t.Fatalf("ReplayFaucetMints: %v", err)
-	}
-	restored := v.Get(to)
-	if restored == nil {
-		t.Fatal("account missing after ReplayFaucetMints")
-	}
-	if restored.GetBalanceBI().Cmp(amount) != 0 {
-		t.Fatalf("replayed faucet balance = %s, want %s", restored.GetBalanceBI(), amount)
+	v.RecordFaucetRequest(to)
+	if err := v.CheckFaucetCooldown(to); err == nil {
+		t.Fatal("expected cooldown error after recording request")
 	}
 }

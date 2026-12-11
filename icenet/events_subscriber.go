@@ -37,6 +37,15 @@ func (s *EventSubscriber) Handle(ev events.Event) error {
 				iceLogger().Warnw("BroadcastAccountState failed", "err", err)
 			}
 		}
+	case events.TxAccepted:
+		if ev.Tx != nil && s.ice.PubSub != nil {
+			tx := ev.Tx
+			go func() {
+				if err := s.ice.BroadcastTx(tx); err != nil {
+					iceLogger().Warnw("BroadcastTx after pool accept failed", "err", err)
+				}
+			}()
+		}
 	}
 	return nil
 }

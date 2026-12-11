@@ -154,8 +154,14 @@ func TestSimulateBlockStateRoot_FaucetFundedTransfers(t *testing.T) {
 	sender := types.PubkeyToAddress(senderKey.PublicKey())
 	receiver := types.HexToAddress("0x2000000000000000000000000000000000000000000000000000000000000002")
 
-	if err := vault.DropFaucet(sender, types.FloatToBigInt(10), common.BytesToHash([]byte("faucet_sender"))); err != nil {
-		t.Fatalf("DropFaucet: %v", err)
+	faucetKey, err := types.GenerateAccount()
+	if err != nil {
+		t.Fatalf("GenerateAccount faucet: %v", err)
+	}
+	val.faucetAddress = types.PubkeyToAddress(faucetKey.PublicKey())
+	faucetTx, err := types.SignTx(types.NewFaucetTransaction(1, sender, types.FloatToBigInt(10)), val.Signer(), faucetKey)
+	if err != nil {
+		t.Fatalf("SignTx faucet: %v", err)
 	}
 
 	var txs []types.GTransaction
@@ -190,7 +196,7 @@ func TestSimulateBlockStateRoot_FaucetFundedTransfers(t *testing.T) {
 	}
 	cb := coinbase.CreateCoinBaseTransation(genesis.Head.Nonce, miner, 0)
 	b := block.NewBlock(head)
-	b.Transactions = append(txs, cb)
+	b.Transactions = append(append([]types.GTransaction{*faucetTx}, txs...), cb)
 
 	root, err := val.ComputeBlockStateRoot(b)
 	if err != nil {

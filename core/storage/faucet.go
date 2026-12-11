@@ -6,41 +6,14 @@ import (
 	"time"
 
 	"github.com/cerera/core/common"
-	"github.com/cerera/core/types"
 	"github.com/cerera/core/params"
+	"github.com/cerera/core/types"
 )
 
-// faucetMint is an RPC faucet credit that lives outside the chain.
-// State-root replay starts from baseline and must re-apply these mints
-// so transfers funded by cerera.account.faucet see a real balance.
-type faucetMint struct {
-	To     types.Address
-	Amount *big.Int
-	Hash   common.Hash
-}
-
-// ReplayFaucetMints credits recorded RPC faucet drops onto the current account set.
-func (v *D5Vault) ReplayFaucetMints() error {
-	if v == nil {
-		return nil
-	}
-	v.faucetMu.RLock()
-	mints := make([]faucetMint, len(v.faucetMints))
-	copy(mints, v.faucetMints)
-	v.faucetMu.RUnlock()
-	for _, m := range mints {
-		if m.Amount == nil {
-			continue
-		}
-		if _, err := v.creditMintedAmount(m.To, m.Amount); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// DropFaucet mints new coins directly to the destination account with faucet metrics.
-func (v *D5Vault) DropFaucet(to types.Address, cnt *big.Int, txHash common.Hash) error {
+// MintFaucet applies an on-chain faucet mint transaction to the vault.
+// Admission policy (signer authorization, nonce, cooldown) is enforced by the
+// validator; this method only credits the deterministic state transition.
+func (v *D5Vault) MintFaucet(to types.Address, cnt *big.Int, txHash common.Hash) error {
 	if cnt == nil || cnt.Sign() <= 0 {
 		return ErrInvalidMintAmount
 	}
@@ -51,35 +24,41 @@ func (v *D5Vault) DropFaucet(to types.Address, cnt *big.Int, txHash common.Hash)
 		return fmt.Errorf("faucet amount %s exceeds maximum %s", cnt.String(), params.MaxFaucetAmount.String())
 	}
 
+	acc, err := v.creditMintedAmount(to, cnt)
+	if err != nil {
+		return err
+	}
+	if acc != nil && acc.Status == 3 {
+		acc.Status = 0
+		v.markDirty(to)
+	}
+	vaultFaucetAmountTotal.Add(types.BigIntToFloat(cnt))
+	return nil
+}
+
+// CheckFaucetCooldown enforces the local per-recipient cooldown policy before
+// a new faucet transaction is admitted to the mempool.
+func (v *D5Vault) CheckFaucetCooldown(to types.Address) error {
+	v.faucetMu.RLock()
+	defer v.faucetMu.RUnlock()
+	lastRequest, exists := v.faucetLastRequest[to]
+	if !exists {
+		return nil
+	}
+	cooldownDuration := time.Duration(params.FaucetCooldownHours * float64(time.Hour))
+	if timeSinceLastRequest := time.Since(lastRequest); timeSinceLastRequest < cooldownDuration {
+		remainingTime := cooldownDuration - timeSinceLastRequest
+		return fmt.Errorf("faucet cooldown period not expired: please wait %v before next request", remainingTime.Round(time.Minute))
+	}
+	return nil
+}
+
+// RecordFaucetRequest records that the local faucet node queued a mint for to.
+func (v *D5Vault) RecordFaucetRequest(to types.Address) {
 	v.faucetMu.Lock()
+	defer v.faucetMu.Unlock()
 	if v.faucetLastRequest == nil {
 		v.faucetLastRequest = make(map[types.Address]time.Time)
 	}
-	lastRequest, exists := v.faucetLastRequest[to]
-	if exists {
-		cooldownDuration := time.Duration(params.FaucetCooldownHours * float64(time.Hour))
-		timeSinceLastRequest := time.Since(lastRequest)
-		if timeSinceLastRequest < cooldownDuration {
-			remainingTime := cooldownDuration - timeSinceLastRequest
-			v.faucetMu.Unlock()
-			return fmt.Errorf("faucet cooldown period not expired: please wait %v before next request", remainingTime.Round(time.Minute))
-		}
-	}
-	v.faucetMu.Unlock()
-
-	if _, err := v.creditMintedAmount(to, cnt); err != nil {
-		return err
-	}
-
-	v.faucetMu.Lock()
 	v.faucetLastRequest[to] = time.Now()
-	v.faucetMints = append(v.faucetMints, faucetMint{
-		To:     to,
-		Amount: new(big.Int).Set(cnt),
-		Hash:   txHash,
-	})
-	v.faucetMu.Unlock()
-
-	vaultFaucetAmountTotal.Add(types.BigIntToFloat(cnt))
-	return nil
 }

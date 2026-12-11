@@ -146,7 +146,8 @@ Cerera generates configuration automatically on startup. You can also provide a 
     "Enabled": true,
     "MinAmount": 1,
     "MaxAmount": 1000,
-    "CooldownHours": 1
+    "CooldownHours": 1,
+    "SignerAddress": "0x..."
   },
   "IN_MEM": false,
   "AUTOGEN": true,
@@ -167,12 +168,13 @@ Cerera generates configuration automatically on startup. You can also provide a 
 
 ## Faucet System
 
-Cerera includes a built-in faucet for testing and development:
+Cerera includes a built-in faucet for testing and development. Faucet drops are **on-chain transactions** (`FaucetTxType`): the faucet node signs a mint transaction, gossips it through the mempool, and miners include it in a block. Balances are credited only when the block is applied, so all nodes and replays converge to the same state root.
 
-- **Rate Limiting**: Maximum 1 request per hour per address
-- **Amount Limits**: 1–1000 tokens per request
-- **Security**: Built-in validation and cooldown mechanisms
-- **Config**: Set `"FAUCET": {"Enabled": false}` in `config.json` to disable the faucet on public/production nodes; `MinAmount`, `MaxAmount`, and `CooldownHours` override the defaults
+- **Signer**: `FAUCET.SignerAddress` must be set to the hex address of the key held by the designated faucet node (use a dedicated key, distinct from the node identity key). **All nodes in the network must use the same `FAUCET.SignerAddress`** in `config.json` so they can validate faucet mint transactions in blocks.
+- **Public nodes**: set `"FAUCET": {"Enabled": false, "SignerAddress": "<faucet-address>"}` in `config.json` on regular/public nodes — only the faucet node serves `cerera.account.faucet`.
+- **Rate Limiting**: Maximum 1 request per hour per recipient address (also rejects requests already pending in the mempool).
+- **Amount Limits**: 1–1000 tokens per request (at most 32 faucet transactions per block).
+- **Response**: returns the signed faucet transaction hash; query `cerera.transaction.get` after mining to confirm inclusion.
 
 ```bash
 curl -X POST http://localhost:8080/ \
@@ -264,7 +266,7 @@ Local vault operations. Amounts are in **CER** (decimal strings recommended for 
 | `create` | `[passphrase]` | `{address, priv, pub, mnemonic}` | Create a new HD wallet account |
 | `restore` | `[mnemonic, passphrase]` | `{address, priv, pub}` | Restore from mnemonic |
 | `verify` | `[address, passphrase]` | `bool` | Check address + passphrase |
-| `faucet` | `[address, amount]` | `"Faucet successful"` | Credit tokens (string `"10.5"` or number) |
+| `faucet` | `[address, amount]` | `txHash` | Enqueue on-chain mint transaction (string `"10.5"` or number) |
 | `inputs` | `[address]` | `map[hash]amount` | UTXO-style inputs for an account |
 
 **Example — create account and check balance:**
@@ -387,7 +389,8 @@ cerera.pool.getInfo []
 | `invalid parameters for create` | Wrong number/types of params |
 | `negative gas or value` | Invalid gas or amount |
 | `message too long` | Message exceeds 1024 characters |
-| `Faucet successful` | Faucet succeeded (not an error) |
+| `faucet signer is not configured` | Node has no `FAUCET.SignerAddress` configured |
+| `faucet cooldown period not expired` | Recipient already received or requested a drop recently |
 
 ## Pallada VM
 
