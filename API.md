@@ -19,7 +19,7 @@ WebSocket (ping/pong only, not JSON-RPC):
 WS ws://<host>:<port>/ws
 ```
 
-CORS is enabled (`Access-Control-Allow-Origin: *`), so a browser app on another origin (e.g. `http://localhost:5173`) can call the node directly in development.
+By default only same-origin browser requests (and non-browser clients without an `Origin` header) are accepted. Cross-origin requests receive HTTP `403` unless the exact origin is listed in `SEC.HTTP.AllowedOrigins` in `config.json` (e.g. `["http://localhost:5173"]`). When `SEC.HTTP.AuthToken` is set, requests must include `Authorization: Bearer <token>`.
 
 ## Request Format
 
@@ -197,12 +197,12 @@ Gets the balance of an account.
 ```json
 {
   "jsonrpc": "2.0",
-  "result": 1000000000000000000,
+  "result": 10000000,
   "id": 1
 }
 ```
 
-**Note:** Returns balance as a float64 number (in CER).
+**Note:** Returns the integer balance in **DUST** (`1 CER = 1,000,000 DUST`; `10000000` = `10 CER`). Unknown addresses return `0`.
 
 #### `faucet`
 
@@ -408,44 +408,9 @@ Gets a block by its hash.
 }
 ```
 
-#### `getBlockHeader`
+#### Block header fields
 
-Gets only the header of a block by its hash.
-
-**Request:**
-```json
-{
-  "jsonrpc": "2.0",
-  "method": "cerera.chain.getBlockHeader",
-  "params": ["0x..."],
-  "id": 1
-}
-```
-
-**Response:**
-```json
-{
-  "jsonrpc": "2.0",
-  "result": {
-    "ctx": 0,
-    "difficulty": 1,
-    "extraData": "...",
-    "gasLimit": 1000000,
-    "gasUsed": 21000,
-    "height": 0,
-    "index": 0,
-    "node": "0x...",
-    "chainId": 12345,
-    "prevHash": "0x...",
-    "stateRoot": "0x...",
-    "size": 1024,
-    "timestamp": 1234567890,
-    "version": "...",
-    "nonce": 0
-  },
-  "id": 1
-}
-```
+`getBlockHeader` is not currently exposed over JSON-RPC. Use `cerera.chain.getBlockByHash` or `cerera.chain.getBlockByIndex` and read the `header` object of the returned block (`ctx`, `difficulty`, `gasLimit`, `gasUsed`, `height`, `index`, `node`, `chainId`, `prevHash`, `stateRoot`, `size`, `timestamp`, `nonce`).
 
 ## Transaction Service (`cerera.transaction.*`)
 
@@ -455,33 +420,16 @@ The Transaction Service handles transaction creation, signing, and retrieval.
 
 #### `create`
 
-Creates a new transaction (without broadcasting).
+Creates and signs a new transaction (without broadcasting). Only positional parameters are accepted over JSON-RPC.
 
-**Request (Typed DTO):**
-```json
-{
-  "jsonrpc": "2.0",
-  "method": "cerera.transaction.create",
-  "params": [{
-    "key": "<PEM-encoded private key>",
-    "nonce": 0,
-    "to": "0x...",
-    "amount": "1.5",
-    "gas": 21000,
-    "msg": "Hello"
-  }],
-  "id": 1
-}
-```
-
-**Request (Legacy - Positional Parameters):**
+**Request:**
 ```json
 {
   "jsonrpc": "2.0",
   "method": "cerera.transaction.create",
   "params": [
     "<PEM-encoded private key>",
-    0,
+    1,
     "0x...",
     1.5,
     21000,
@@ -491,7 +439,7 @@ Creates a new transaction (without broadcasting).
 }
 ```
 
-**Note:** The current implementation expects the PEM-encoded private key in `key`. Avoid sending it to an untrusted RPC endpoint. For node-identity transfers, prefer `cereractl send`, which signs locally and sends only the signed transaction.
+**Note:** Parameters are `[privKeyPEM, nonce, toHex, amount, gas, msg]`. Avoid sending a private key to an untrusted RPC endpoint. For node-identity transfers, prefer `cereractl send`, which signs locally and sends only the signed transaction.
 
 **Response:**
 ```json
@@ -518,25 +466,9 @@ Creates a new transaction (without broadcasting).
 
 #### `send`
 
-Creates, signs, and queues a transaction for mining.
+Creates, signs, and queues a transaction for mining. Only positional parameters are accepted over JSON-RPC.
 
-**Request (Typed DTO):**
-```json
-{
-  "jsonrpc": "2.0",
-  "method": "cerera.transaction.send",
-  "params": [{
-  "key": "<PEM-encoded private key>",
-    "toHex": "0x...",
-    "amount": "1.5",
-    "gas": 21000,
-    "msg": "Hello"
-  }],
-  "id": 1
-}
-```
-
-**Request (Legacy - Positional Parameters):**
+**Request:**
 ```json
 {
   "jsonrpc": "2.0",
@@ -552,7 +484,7 @@ Creates, signs, and queues a transaction for mining.
 }
 ```
 
-**Note:** The current implementation expects a PEM-encoded private key in `key`, not a public key. Sending this method over an untrusted RPC connection exposes the key. For node-identity transfers, use `cereractl send` to sign on the client.
+**Note:** Parameters are `[privKeyPEM, toHex, amount, gas, msg]`. The key must be a PEM-encoded ML-DSA private key. Sending this method over an untrusted RPC connection exposes the key; for local signing use `cereractl send` or sign locally and call `cerera.pool.sendRawTransaction`.
 
 **Response:**
 ```json
@@ -857,7 +789,8 @@ export function createCereraClient(baseUrl: string) {
     });
 
     if (!res.ok) {
-      // Execute() failures return HTTP 500 with plain text body
+      // Transport-level errors (401, 403, 405, 413, 415, 429) return plain text.
+      // JSON-RPC method errors return HTTP 200 with an `error` object below.
       const text = await res.text();
       throw new Error(`HTTP ${res.status}: ${text}`);
     }
@@ -1060,29 +993,30 @@ console.log({ height, avgBlockSec: info.avgTime ?? 0, latest: info.latest });
 
 ## Error Handling
 
-Errors are returned in the JSON-RPC `error` field with HTTP status 200. Standard error codes are `-32700` (parse error), `-32600` (invalid request), `-32601` (method not found), `-32602` (invalid params), and `-32603` (internal error). Business-logic failures returned by a method remain in its `result` value.
+JSON-RPC errors are returned in the `error` field with HTTP status 200. Standard error codes are `-32700` (parse error), `-32600` (invalid request), `-32601` (unknown service or method), `-32602` (invalid params), and `-32603` (method execution error). Transport-level checks (missing bearer token `401`, disallowed CORS origin `403`, wrong HTTP method `405`, body over 1 MiB `413`, non-JSON content type `415`, rate limit `429`) return a non-2xx HTTP status with a plain-text body.
 
 ```json
 {
   "jsonrpc": "2.0",
-  "result": "service account not found",
+  "error": {"code": -32603, "message": "Internal error"},
   "id": 1
 }
 ```
 
 Common error messages:
-- `"service <name> not found"` - Service not registered
+- `"service <name> not found"` - Service not registered (`-32601`)
+- `"method <name> not found in <service>"` - Unknown method (`-32601`)
 - `"invalid parameters for <method>"` - Parameter validation failed
 - `"parameter type mismatch for <method>"` - Type assertion failed
 - `"negative gas or value"` - Invalid gas or amount value
+- `"gas price below minimum"` - Zero or below-minimum gas price
 - `"message too long"` - Message exceeds 1024 characters
-- `"Error while verify"` - Account verification failed
 - `"faucet signer is not configured"` - Node is not configured as a faucet signer
 - `"faucet cooldown period not expired"` - Recipient must wait before requesting again
 
 ## Service Registry Implementation
 
-The Service Registry (`internal/cerera/service/registry.go`) provides the following functionality:
+The Service Registry (`internal/service/registry.go`) provides the following functionality:
 
 - **Service Registration**: Services register themselves with a unique name
 - **Service Resolution**: Aliases are mapped to internal service names

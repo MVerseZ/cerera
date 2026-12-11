@@ -1,0 +1,56 @@
+{
+  "Vault": {
+    "MEM": false,
+    "PATH": "EMPTY"
+  },
+  "Chain": {
+    "ChainID": 133707331,
+    "Path": "EMPTY",
+    "Type": "VAVILOV"
+  },
+  "TlsFlag": false,
+  "NetCfg": {
+    "PID": "/vavilov/1.0.0",
+    "P2P": 31100,
+    "RPC": 8080,
+    "ADDR": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "PRIV": "",
+    "PUB": null,
+    "BootstrapIP": "",
+    "BootstrapPort": "31100",
+    "SeedNodes": [],
+    "BootstrapNodes": [],
+    "RelayNodes": null,
+    "RelayService": false,
+    "DHTServerMode": false,
+    "EnableMDNS": false
+  },
+  "POOL": {
+    "MaxSize": 65536
+  },
+  "FAUCET": {
+    "Enabled": false,
+    "MinAmount": 1,
+    "MaxAmount": 1000,
+    "CooldownHours": 1,
+    "SignerAddress": ""
+  },
+  "SEC": {
+    "HTTP": {
+      "TLS": false,
+      "TLSCert": "",
+      "TLSKey": "",
+      "AllowedOrigins": [],
+      "AuthToken": "",
+      "BindAddr": "127.0.0.1",
+      "RateLimitRPS": 20,
+      "RateLimitBurst": 40,
+      "TrustedProxy": "127.0.0.1"
+    }
+  },
+  "AUTOGEN": true,
+  "VERSION": "ALPHA",
+  "VER": 1,
+  "Gossip": "127.0.0.1:8091",
+  "IN_MEM": false
+}

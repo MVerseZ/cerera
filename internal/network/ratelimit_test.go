@@ -128,3 +128,19 @@ func TestClientIPTrustedProxy(t *testing.T) {
 		t.Fatalf("untrusted peer must not spoof X-Forwarded-For, got %s", got)
 	}
 }
+
+func TestClientIPIgnoresSpoofedForwardedFor(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req.RemoteAddr = "127.0.0.1:54321"
+	// Client supplied "1.1.1.1"; nginx appended the real peer IP via $proxy_add_x_forwarded_for.
+	req.Header.Set("X-Forwarded-For", "1.1.1.1, 203.0.113.10")
+	if got := clientIP(req, "127.0.0.1"); got != "203.0.113.10" {
+		t.Fatalf("spoofed left-most XFF entry must be ignored, got %s", got)
+	}
+
+	// Multi-proxy chain: [spoofed, client, untrusted-proxy, trusted-proxy]
+	req.Header.Set("X-Forwarded-For", "1.1.1.1, 203.0.113.10, 198.51.100.7")
+	if got := clientIP(req, "127.0.0.1"); got != "198.51.100.7" {
+		t.Fatalf("expected right-most untrusted proxy IP 198.51.100.7, got %s", got)
+	}
+}

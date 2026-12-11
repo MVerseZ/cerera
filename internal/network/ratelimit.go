@@ -121,9 +121,13 @@ func clientIP(r *http.Request, trustedProxy string) string {
 		return ""
 	}
 	if trustedProxy != "" && host == trustedProxy {
-		for _, part := range strings.Split(r.Header.Get("X-Forwarded-For"), ",") {
-			candidate := strings.TrimSpace(part)
-			if ip := net.ParseIP(candidate); ip != nil {
+		parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			ip := net.ParseIP(strings.TrimSpace(parts[i]))
+			if ip == nil {
+				continue
+			}
+			if ip.String() != trustedProxy {
 				return ip.String()
 			}
 		}

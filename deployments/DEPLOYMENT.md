@@ -1,468 +1,195 @@
-# Руководство по деплою Cerera на удаленный сервер
+# Руководство по деплою ноды Cerera
 
-Это руководство описывает процесс деплоя проекта Cerera на удаленный Linux-сервер через SSH.
+Актуально для ветки `master` (Go 1.27+, Chain ID публичного альфа-тестнета **133707331**, P2P-порт **31100**, подписи ML-DSA-44).
 
-## 📋 Требования
+## 1. Требования
 
-### На локальной машине:
-- SSH-клиент
-- Git (или другой способ передачи файлов)
-- Go 1.27.0+ (для сборки на локальной машине, опционально)
-
-### На сервере:
-- Linux (Ubuntu/Debian/CentOS)
-- Go 1.27.0 или выше (либо готовый бинарник из GitHub Releases)
+**Для сборки из исходников:**
+- Go **1.27.0+**
 - Git
-- Firewall с открытыми портами:
-  - **8080** (HTTP API, по умолчанию)
-  - **31000** (P2P сеть)
-  - **1337** (если используете этот порт для HTTP)
+- GNU Make (опционально)
+- Docker + Docker Compose v2 (для контейнерного деплоя)
 
----
+**Сетевые порты на сервере:**
+- `31100/tcp` — P2P-сеть ICENet (открыт наружу)
+- `80/tcp` и `443/tcp` — HTTP → HTTPS через nginx (открыт наружу)
+- `8080/tcp` (или `1337/tcp`) — локальный JSON-RPC ноды (наружу не открывается; nginx проксирует на `127.0.0.1`)
 
-## 🚀 Вариант 1: Деплой через Git (Рекомендуется)
+## 2. Подготовка конфигурации публичной сети
 
-### Шаг 1: Подключение к серверу
+1. Скопируйте шаблон `deployments/config.public.json` в рабочий каталог данных, например `/var/lib/cerera/config.json`.
+2. Укажите в `SEED_NODES` (или переменной окружения `SEED_NODES`) адреса сид-нод **с суффиксом `/p2p/<PeerID>`**:
+   ```bash
+   export SEED_NODES="/ip4/<seed-ip>/tcp/31100/p2p/<seed-peer-id>"
+   ```
+3. Для валидаторов/сидов публичной сети задайте `ICE_DEV_VALIDATORS=0` и `ICE_VALIDATORS="<peer-id-1>,<peer-id-2>,..."`. Обычным нодам-наблюдателям достаточно `ICE_DEV_VALIDATORS=0`.
+4. Кран: на обычных нодах `FAUCET.Enabled = false`. Адрес `FAUCET.SignerAddress` должен быть **одинаковым на всех нодах сети** (объявляется оператором альфа-теста).
+5. Если на сервере остались данные от старых dev-сборок (`chain.dat`, `vault/`), перед первым запуском обновлённой ноды **удалите их** — формат подписи транзакций и baseline vault изменился.
 
-```bash
-ssh user@your-server-ip
-```
-
-### Шаг 2: Установка зависимостей на сервере
-
-```bash
-# Обновление пакетов
-sudo apt update  # для Ubuntu/Debian
-# или
-sudo yum update  # для CentOS/RHEL
-
-# Установка Go (если еще не установлен)
-wget https://go.dev/dl/go1.27.4.linux-amd64.tar.gz
-sudo tar -C /usr/local -xzf go1.27.4.linux-amd64.tar.gz
-echo 'export PATH=$PATH:/usr/local/go/bin' >> ~/.bashrc
-source ~/.bashrc
-
-# Проверка установки
-go version
-
-# Установка необходимых утилит
-sudo apt install -y git build-essential  # Ubuntu/Debian
-# или
-sudo yum install -y git gcc make        # CentOS/RHEL
-```
-
-### Шаг 3: Клонирование репозитория
+## 3. Вариант A: systemd + бинарник из исходников
 
 ```bash
-# Создайте директорию для проекта
-mkdir -p ~/cerera-deploy
-cd ~/cerera-deploy
-
-# Клонируйте репозиторий (или скопируйте файлы другим способом)
-git clone https://github.com/cerera/cerera.git
+# 1. Клонирование и проверка
+git clone https://github.com/MVerseZ/cerera.git
 cd cerera
+make ci          # go vet, проверка границ импортов, go test -race ./...
+make build       # собирает ./bin/cerera и ./bin/cereractl
+
+# 2. Установка бинарников и ключа ноды
+sudo install -m 0755 bin/cerera bin/cereractl /usr/local/bin/
+sudo useradd -r -m -d /var/lib/cerera cerera
+sudo mkdir -p /var/lib/cerera /etc/cerera
+sudo cp deployments/config.public.json /var/lib/cerera/config.json
+sudo -u cerera /usr/local/bin/cerera --data-dir /var/lib/cerera --key /etc/cerera/nodekey.pem --miner=false &
+sleep 3 && sudo kill %1   # первый запуск создаст ключ 0600 и config.json
 ```
 
-**Или если репозиторий приватный:**
-```bash
-# Используйте ваш URL репозитория
-git clone git@github.com:your-username/cerera.git
-```
-
-### Шаг 4: Сборка проекта
-
-```bash
-# Скачивание зависимостей
-go mod download
-
-# Сборка бинарного файла
-go build -o cerera ./cmd/cerera
-
-# Проверка, что файл создан
-ls -lh cerera
-```
-
-### Шаг 5: Настройка конфигурации
-
-```bash
-# Создайте директорию для данных
-mkdir -p ~/cerera-data
-mkdir -p ~/cerera-keys
-
-# Скопируйте или создайте config.json
-cp config.json ~/cerera-data/config.json
-
-# Если нужен ключ для ноды, скопируйте его
-# cp ddddd.nodekey.pem ~/cerera-keys/nodekey.pem
-```
-
-### Шаг 6: Тестовый запуск
-
-```bash
-# Запустите ноду вручную для проверки
-./cerera -mode=p2p -addr=31000 -http=8080 -miner=true -mem=false
-
-# Если все работает, остановите процесс (Ctrl+C)
-```
-
----
-
-## 🔧 Вариант 2: Деплой через systemd (Автозапуск)
-
-### Создание systemd service
-
-```bash
-# Создайте файл сервиса
-sudo nano /etc/systemd/system/cerera.service
-```
-
-Вставьте следующую конфигурацию:
+Создайте `/etc/systemd/system/cerera.service`:
 
 ```ini
 [Unit]
 Description=Cerera Blockchain Node
-After=network.target
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
-User=YOUR_USERNAME
-WorkingDirectory=/home/YOUR_USERNAME/cerera-deploy/cerera
-ExecStart=/home/YOUR_USERNAME/cerera-deploy/cerera/cerera \
-    -mode=p2p \
-    -port=31100 \
-    -http=8080 \
-    -miner=true \
-    -mem=false \
-    -log-level=info \
-    -log-max-size=100 \
-    -log-max-backups=3 \
-    -key=/home/YOUR_USERNAME/cerera-keys/nodekey.pem
+User=cerera
+Group=cerera
+Environment=SEED_NODES=/ip4/<seed-ip>/tcp/31100/p2p/<seed-peer-id>
+Environment=ICE_DEV_VALIDATORS=0
+Environment=ICE_VALIDATORS=<peer-id-1>,<peer-id-2>,<peer-id-3>
+ExecStart=/usr/local/bin/cerera \
+    --mode=p2p \
+    --data-dir=/var/lib/cerera \
+    --key=/etc/cerera/nodekey.pem \
+    --port=31100 \
+    --http=8080 \
+    --miner=true \
+    --log-level=info \
+    --log-max-size=100 \
+    --log-max-backups=3
 Restart=always
-RestartSec=10
-StandardOutput=append:/home/YOUR_USERNAME/cerera-data/cerera.log
-StandardError=append:/home/YOUR_USERNAME/cerera-data/cerera-error.log
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/cerera
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-**Замените:**
-- `YOUR_USERNAME` на ваше имя пользователя на сервере
-- Параметры командной строки по необходимости
-
-### Запуск сервиса
+Запуск и проверка:
 
 ```bash
-# Перезагрузка systemd
 sudo systemctl daemon-reload
-
-# Включение автозапуска
-sudo systemctl enable cerera
-
-# Запуск сервиса
-sudo systemctl start cerera
-
-# Проверка статуса
+sudo systemctl enable --now cerera
 sudo systemctl status cerera
-
-# Просмотр логов
 journalctl -u cerera -f
-# или
-tail -f ~/cerera-data/cerera.log
 ```
 
-### Управление сервисом
+Встроенная ротация логов ограничивает `logfile` в `/var/lib/cerera` 100 МиБ и 3 архивами. Для JSON-RPC в `config.json` задайте `SEC.HTTP.BindAddr: "127.0.0.1"` (и `SEC.HTTP.AuthToken`, если обращаетесь напрямую без nginx).
+
+## 4. Вариант B: Docker Compose (нода + мониторинг + nginx)
 
 ```bash
-# Остановка
-sudo systemctl stop cerera
+cd cerera
 
-# Перезапуск
-sudo systemctl restart cerera
+# Обязательные переменные окружения
+export GF_SECURITY_ADMIN_PASSWORD='<strong-password>'
+export CERERA_PUBLIC_URL='https://<your-domain-or-ip>'
+export SEED_NODES='/ip4/<seed-ip>/tcp/31100/p2p/<seed-peer-id>'
+export ICE_VALIDATORS='<peer-id-1>,<peer-id-2>,<peer-id-3>'
 
-# Просмотр статуса
-sudo systemctl status cerera
-
-# Отключение автозапуска
-sudo systemctl disable cerera
+# Сертификаты TLS и basic-auth для nginx (ожидаются в /etc/nginx/certs и /etc/nginx/.htpasswd)
+docker compose -f deployments/docker-compose-public.yml up -d --build
+docker compose -f deployments/docker-compose-public.yml ps
+docker logs -f cerera-node1
 ```
 
----
+Особенности:
+- Контейнер работает от непривилегированного пользователя `cerera`.
+- RPC (`1337`), Prometheus (`9090`) и Grafana (`3000`) слушают только `127.0.0.1`.
+- Конфигурация `deployments/nginx/cerera.conf` терминирует TLS, ограничивает частоту запросов (`20 r/s`, burst 40) и закрывает `/metrics`, `/grafana/` и `/prometheus/`.
+- Для rate limiter внутри ноды за локальным nginx укажите в `config.json`:
+  ```json
+  "SEC": { "HTTP": { "BindAddr": "127.0.0.1", "RateLimitRPS": 20, "RateLimitBurst": 40, "TrustedProxy": "127.0.0.1" } }
+  ```
 
-## 🐳 Вариант 3: Деплой через Docker
+## 5. Firewall
 
-### Шаг 1: Установка Docker на сервере
-
-```bash
-# Ubuntu/Debian
-sudo apt install -y docker.io docker-compose
-sudo systemctl start docker
-sudo systemctl enable docker
-sudo usermod -aG docker $USER
-
-# Выйдите и зайдите снова для применения изменений группы
-```
-
-### Шаг 2: Подготовка файлов для Docker
-
-Убедитесь, что на сервере есть:
-- `Dockerfile`
-- `ddddd.nodekey.pem` (или ваш файл ключа)
-- `docker-compose.yml` (если используете)
-
-### Шаг 3: Сборка Docker образа
+Открывайте только P2P и HTTPS (HTTP нужен только для редиректа и ACME-валидации):
 
 ```bash
-cd ~/cerera-deploy/cerera
-
-# Сборка образа
-docker build -t cerera:latest .
-
-# Проверка образа
-docker images | grep cerera
-```
-
-### Шаг 4: Запуск контейнера
-
-```bash
-# Простой запуск
-docker run -d \
-  --name cerera-node \
-  -p 8080:8080 \
-  -p 31000:31000 \
-  -v ~/cerera-data:/app/data \
-  --restart unless-stopped \
-  cerera:latest
-
-# Или через docker-compose (если настроен)
-docker-compose up -d
-```
-
-### Шаг 5: Управление контейнером
-
-```bash
-# Просмотр логов
-docker logs -f cerera-node
-
-# Остановка
-docker stop cerera-node
-
-# Запуск
-docker start cerera-node
-
-# Перезапуск
-docker restart cerera-node
-
-# Удаление
-docker rm -f cerera-node
-```
-
----
-
-## 🔒 Настройка Firewall
-
-```bash
-# Ubuntu/Debian (UFW)
-sudo ufw allow 8080/tcp
-sudo ufw allow 31000/tcp
-sudo ufw allow 31000/udp  # для P2P
+# UFW (Ubuntu/Debian)
+sudo ufw allow 31100/tcp comment 'Cerera P2P'
+sudo ufw allow 80/tcp comment 'HTTP -> HTTPS'
+sudo ufw allow 443/tcp comment 'Cerera RPC via nginx'
 sudo ufw enable
-
-# CentOS/RHEL (firewalld)
-sudo firewall-cmd --permanent --add-port=8080/tcp
-sudo firewall-cmd --permanent --add-port=31000/tcp
-sudo firewall-cmd --permanent --add-port=31000/udp
-sudo firewall-cmd --reload
 ```
 
----
+Не открывайте наружу порты `8080`/`1337` (RPC ноды) без необходимости.
 
-## 📊 Мониторинг (Опционально)
-
-### Prometheus и Grafana
-
-Если нужно развернуть мониторинг:
+## 6. Проверка работы ноды
 
 ```bash
-cd ~/cerera-deploy/cerera
+# Высота цепочки и Chain ID
+curl -s http://127.0.0.1:8080/ -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","method":"cerera.chain.height","params":[],"id":1}'
 
-# Запуск через docker-compose
-docker-compose up -d
+curl -s http://127.0.0.1:8080/ -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","method":"cerera.chain.getChainId","params":[],"id":1}'
 
-# Проверка статуса
-docker-compose ps
-
-# Доступ к Grafana: http://your-server-ip:3100
-# Логин: admin / admin
+# Если включён AuthToken — добавьте -H "Authorization: Bearer <token>"
+# или используйте CLI:
+cereractl send --to 0x... --amount 1.25 --http 8080 --auth-token <token>
 ```
 
----
+## 7. Резервное копирование и обновление
 
-## 🔄 Обновление проекта
-
-### При обновлении кода:
+Бэкап и восстановление через штатный CLI (ноду перед бэкапом рекомендуется остановить):
 
 ```bash
-cd ~/cerera-deploy/cerera
+cereractl backup --data-dir /var/lib/cerera --node-key /etc/cerera/nodekey.pem --output /var/backups/cerera-$(date +%F).tar.gz
+cereractl restore --data-dir /var/lib/cerera --input /var/backups/cerera-YYYY-MM-DD.tar.gz --force
+```
 
-# Если используете Git
-git pull origin main
+Обновление ноды:
 
-# Пересборка
-go build -o cerera ./cmd/cerera
-
-# Перезапуск сервиса
+```bash
+git pull origin master
+make ci && make build
+sudo install -m 0755 bin/cerera bin/cereractl /usr/local/bin/
 sudo systemctl restart cerera
-
-# Или если используете Docker
-docker-compose down
-docker-compose build
-docker-compose up -d
 ```
 
----
+> При обновлении, меняющем формат подписи транзакций или схему состояния, оператор сети объявляет необходимость сброса `chain.dat` и `vault/` перед стартом новой версии.
 
-## 📝 Полезные команды
+## 8. Диагностика
 
-### Просмотр работы ноды:
+| Симптом | Причина и решение |
+|---|---|
+| `config chain ID ... does not match` | В `config.json` остался старый `ChainID` (например, `11`). Удалите `config.json` или укажите `133707331` |
+| `Failed to connect to bootstrap ... empty peer ID` | В `SEED_NODES` нет `/p2p/<PeerID>` — скопируйте полный multiaddr из стартового лога сид-ноды |
+| `faucet signer is not configured` | Кран вызывается на ноде без ключа крана или `FAUCET.Enabled: false` — используйте публичный endpoint крана |
+| `401 unauthorized` | Не передан `Authorization: Bearer <token>` (в `cereractl` используйте `--auth-token` или `CERERA_AUTH_TOKEN`) |
+| `429 rate limit exceeded` | Сработал лимитер nginx или `SEC.HTTP.RateLimitRPS` |
+| Нода не финализирует блоки | Проверьте, что пиры авторизованы в `ICE_VALIDATORS`, а ваш `PeerID` совпадает на всех валидаторах |
 
-```bash
-# Проверка HTTP API
-curl http://localhost:8080/status
+## 9. Справка по флагам `cerera`
 
-# Или если настроен JSON-RPC
-curl -X POST http://localhost:8080/app \
-  -H "Content-Type: application/json" \
-  -d '{"method":"getBalance","jsonrpc":"2.0","id":1,"params":["0x..."]}'
-
-# Проверка процесса
-ps aux | grep cerera
-
-# Проверка портов
-netstat -tlnp | grep -E '8080|31000'
-# или
-ss -tlnp | grep -E '8080|31000'
+```text
+--port string            P2P-порт ICENet (default "31000"; в публичной сети 31100)
+--key string             Путь к PEM-ключу ноды (default ddddd.nodekey.pem)
+--mode string            Режим: server, client, p2p (default "server")
+--http int               Порт JSON-RPC / WebSocket /metrics (default 8080)
+--miner bool             Включить PoW-майнинг (default true)
+--mem bool               Хранение в памяти (default false)
+--data-dir string        Каталог chain.dat, vault/, config.json (или CERERA_DATA_DIR)
+--s                      Включить TLS на встроенном HTTP-сервере
+--log-level string       debug, info, warn, error (default "info", или CERERA_LOG_LEVEL)
+--log-file string        Путь к файлу лога (default <data-dir>/logfile)
+--log-max-size int       Максимальный размер лога в МиБ (default 100)
+--log-max-backups int    Число хранимых архивов логов (default 3)
 ```
-
-### Резервное копирование:
-
-```bash
-# Создайте скрипт бэкапа
-cat > ~/backup-cerera.sh << 'EOF'
-#!/bin/bash
-DATE=$(date +%Y%m%d_%H%M%S)
-BACKUP_DIR=~/cerera-backups
-mkdir -p $BACKUP_DIR
-
-# Остановка ноды (опционально)
-# sudo systemctl stop cerera
-
-# Копирование данных
-tar -czf $BACKUP_DIR/cerera-$DATE.tar.gz \
-  ~/cerera-data \
-  ~/cerera-keys \
-  ~/cerera-deploy/cerera/config.json
-
-# Запуск ноды обратно
-# sudo systemctl start cerera
-
-echo "Backup completed: $BACKUP_DIR/cerera-$DATE.tar.gz"
-EOF
-
-chmod +x ~/backup-cerera.sh
-
-# Добавьте в crontab для автоматического бэкапа
-crontab -e
-# Добавьте строку: 0 2 * * * /home/YOUR_USERNAME/backup-cerera.sh
-```
-
----
-
-## ⚠️ Возможные проблемы и решения
-
-### Проблема: Нода не запускается
-
-```bash
-# Проверьте логи
-journalctl -u cerera -n 50
-# или
-cat ~/cerera-data/cerera-error.log
-
-# Проверьте права доступа
-ls -la ~/cerera-deploy/cerera/cerera
-chmod +x ~/cerera-deploy/cerera/cerera
-
-# Проверьте порты
-sudo lsof -i :8080
-sudo lsof -i :31000
-```
-
-### Проблема: Порт уже занят
-
-```bash
-# Найдите процесс, использующий порт
-sudo lsof -i :8080
-sudo kill -9 PID
-
-# Или измените порт в конфигурации/параметрах запуска
-```
-
-### Проблема: Ошибки с библиотеками RandomX
-
-Если возникают проблемы с компиляцией RandomX:
-
-```bash
-# Убедитесь, что установлены необходимые библиотеки
-sudo apt install -y gcc g++ make cmake  # Ubuntu/Debian
-
-# Для использования предкомпилированных библиотек
-# они находятся в build/linux-x86_64/librandomx.a
-```
-
----
-
-## 📞 Быстрая справка по параметрам запуска
-
-```bash
-./cerera [параметры]
-
-Основные параметры:
-  -addr string      P2P адрес (default "31000")
-  -key string       Путь к PEM ключу
-  -mode string      Режим: server, client, p2p (default "server")
-  -http int         HTTP порт (default 8080)
-  -miner bool       Включить майнинг (default true)
-  -mem bool         Хранение в памяти (true) или на диске (false) (default true)
-
-Примеры:
-  ./cerera -mode=p2p -addr=31000 -http=8080 -miner=true -mem=false
-  ./cerera -mode=p2p -http=1337 -key=./keys/nodekey.pem
-```
-
----
-
-## 🎯 Рекомендуемая структура на сервере
-
-```
-~/cerera-deploy/
-├── cerera/              # Исходный код
-│   ├── cmd/
-│   ├── internal/
-│   └── cerera          # Исполняемый файл
-├── cerera-data/         # Данные блокчейна
-│   ├── chain.dat
-│   ├── config.json
-│   └── cerera.log
-└── cerera-keys/         # Ключи ноды
-    └── nodekey.pem
-```
-
----
-
-**Готово!** Ваша нода Cerera должна быть запущена и работать на сервере.
-
-Для проверки доступности API откройте в браузере или curl:
-```
-http://your-server-ip:8080/status
-```
-
