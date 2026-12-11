@@ -274,8 +274,6 @@ func (b *Block) ToBytes() []byte {
 		buf.Write(tx.Hash().Bytes())
 	}
 
-	binary.Write(&buf, binary.BigEndian, int32(b.Confirmations))
-
 	return buf.Bytes()
 }
 
@@ -291,6 +289,15 @@ func (b *Block) SetNonceBytes(newNonce []byte) {
 	bts := make([]byte, 8)
 	copy(bts[:], newNonce[:])
 	b.Head.Nonce = binary.BigEndian.Uint64(bts)
+}
+
+// SerializedSize returns the JSON wire size of the block in bytes.
+func SerializedSize(b *Block) (int, error) {
+	data, err := json.Marshal(b)
+	if err != nil {
+		return 0, err
+	}
+	return len(data), nil
 }
 
 func FromBytes(b []byte) (*Block, error) {

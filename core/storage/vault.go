@@ -445,9 +445,15 @@ func (v *D5Vault) UpdateBalance(from types.Address, to types.Address, cnt *big.I
 
 	newFromBal := new(big.Int).Sub(saFrom.GetBalanceBI(), cnt)
 	saFrom.SetBalanceBI(newFromBal)
+	if saFrom.Status == 3 {
+		saFrom.Status = 0
+	}
 
 	newToBal := new(big.Int).Add(saDest.GetBalanceBI(), cnt)
 	saDest.SetBalanceBI(newToBal)
+	if saDest.Status == 3 {
+		saDest.Status = 0
+	}
 	// saDest.AddInput(txHash, cnt)
 
 	v.markDirty(from)
@@ -473,6 +479,9 @@ func (v *D5Vault) creditMintedAmount(to types.Address, cnt *big.Int) (*account.S
 
 	newBal := new(big.Int).Add(saDest.GetBalanceBI(), cnt)
 	saDest.SetBalanceBI(newBal)
+	if saDest.Status == 3 {
+		saDest.Status = 0
+	}
 	// saDest.AddInput(txHash, cnt)
 	v.markDirty(to)
 
@@ -534,7 +543,9 @@ func (v *D5Vault) RestoreBaseline() {
 	v.RestoreAccounts(v.baselineSnapshot)
 }
 
-// ComputeStateRoot returns the consensus state root (excludes OP_ACC_NODE accounts).
+// ComputeStateRoot returns the consensus state root. Every account with a
+// non-zero balance or a used nonce is committed; only untouched zero-balance
+// OP_ACC_NODE placeholders are omitted.
 func (v *D5Vault) ComputeStateRoot() common.Hash {
 	leaves := v.consensusAccountLeaves()
 	if len(leaves) == 0 {
@@ -557,7 +568,10 @@ func (v *D5Vault) consensusAccountLeaves() [][]byte {
 	for _, h := range hexes {
 		addr := types.HexToAddress(h)
 		acc := v.accounts.accounts[addr]
-		if acc == nil || acc.Status == 3 {
+		if acc == nil {
+			continue
+		}
+		if acc.Status == 3 && acc.Nonce <= 1 && acc.GetBalanceBI().Sign() == 0 {
 			continue
 		}
 		out = append(out, consensusAccountLeaf(acc))

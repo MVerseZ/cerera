@@ -36,9 +36,10 @@ type VotingMessage struct {
 	VoteType    VoteType      `json:"voteType"`
 	VoterAddr   types.Address `json:"voterAddr"`
 	// Block is included only in PrePrepare to ensure availability.
-	Block     *block.Block `json:"block,omitempty"`
-	Signature []byte       `json:"signature"`
-	Timestamp int64        `json:"timestamp"`
+	Block         *block.Block `json:"block,omitempty"`
+	Signature     []byte       `json:"signature"`
+	CertSignature []byte       `json:"certSignature,omitempty"`
+	Timestamp     int64        `json:"timestamp"`
 }
 
 // NewVotingMessage creates a new voting message
@@ -69,9 +70,10 @@ func (vm *VotingMessage) SignBytes() ([]byte, error) {
 		return nil, fmt.Errorf("nil voting message")
 	}
 
-	// Create a clone without Signature and Block for signing
+	// Create a clone without Signature, CertSignature and Block for signing
 	clone := *vm
 	clone.Signature = nil
+	clone.CertSignature = nil
 	clone.Block = nil
 	return json.Marshal(&clone)
 }
@@ -436,14 +438,15 @@ func (vm *VotingManager) HandlePrepare(msg *VotingMessage, from peer.ID) error {
 		vm.currentRound.SequenceID != msg.SequenceID {
 		// Store as pending prepare vote
 		vm.addPendingPrepareVote(key, &Vote{
-			BlockHash:   msg.BlockHash,
-			BlockHeight: msg.BlockHeight,
-			ViewID:      msg.ViewID,
-			SequenceID:  msg.SequenceID,
-			VoterID:     from,
-			VoteType:    msg.VoteType,
-			Signature:   msg.Signature,
-			Timestamp:   time.Now(),
+			BlockHash:     msg.BlockHash,
+			BlockHeight:   msg.BlockHeight,
+			ViewID:        msg.ViewID,
+			SequenceID:    msg.SequenceID,
+			VoterID:       from,
+			VoteType:      msg.VoteType,
+			Signature:     msg.Signature,
+			CertSignature: msg.CertSignature,
+			Timestamp:     time.Now(),
 		})
 		return nil
 	}
@@ -465,14 +468,15 @@ func (vm *VotingManager) HandlePrepare(msg *VotingMessage, from peer.ID) error {
 
 	// Add prepare vote
 	vote := &Vote{
-		BlockHash:   msg.BlockHash,
-		BlockHeight: msg.BlockHeight,
-		ViewID:      msg.ViewID,
-		SequenceID:  msg.SequenceID,
-		VoterID:     from,
-		VoteType:    msg.VoteType,
-		Signature:   msg.Signature,
-		Timestamp:   time.Now(),
+		BlockHash:     msg.BlockHash,
+		BlockHeight:   msg.BlockHeight,
+		ViewID:        msg.ViewID,
+		SequenceID:    msg.SequenceID,
+		VoterID:       from,
+		VoteType:      msg.VoteType,
+		Signature:     msg.Signature,
+		CertSignature: msg.CertSignature,
+		Timestamp:     time.Now(),
 	}
 
 	vm.currentRound.AddPrepareVote(vote)
@@ -619,6 +623,15 @@ func (vm *VotingManager) applyPendingVotesLocked(key RoundKey) {
 			}
 		}
 		delete(vm.pendingCommitVotes, key)
+	}
+}
+
+// AbortRoundsBelowView drops an in-progress round superseded by a quorum view change.
+func (vm *VotingManager) AbortRoundsBelowView(view int64) {
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	if vm.currentRound != nil && vm.currentRound.ViewID < view {
+		vm.currentRound = nil
 	}
 }
 

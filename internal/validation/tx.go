@@ -44,7 +44,7 @@ func ValidateLegacyTx(vault *storage.D5Vault, tx types.GTransaction, sender type
 		return fmt.Errorf("%w: got %s, need >= %s", ErrTxGasPriceTooLow, tx.GasPrice(), minGasPrice)
 	}
 	gasLimit := uint64(tx.Gas())
-	if gasLimit > 0 && gasLimit < pallada.MinTransferGas {
+	if gasLimit < pallada.MinTransferGas {
 		return fmt.Errorf("%w: got %d, need %d", ErrTxGasTooLow, gasLimit, pallada.MinTransferGas)
 	}
 	senderAcc := vault.Get(sender)

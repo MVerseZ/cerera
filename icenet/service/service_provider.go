@@ -17,9 +17,10 @@ var splogger = logger.Named("chain")
 
 // ServiceProvider is a facade from ICENet sync/consensus to chain and vault ports.
 type ServiceProvider struct {
-	chain    ports.ChainLedger
-	vault    ports.VaultStore
-	blockVal *validation.BlockValidator
+	chain             ports.ChainLedger
+	vault             ports.VaultStore
+	blockVal          *validation.BlockValidator
+	proposerValidator func(*block.Block) error
 }
 
 // NewServiceProvider wires chain and vault ports for in-process use (no RPC registry).
@@ -33,6 +34,12 @@ func NewServiceProvider(chain ports.ChainLedger, vault ports.VaultStore, bv *val
 
 func (sp *ServiceProvider) SetBlockValidator(bv *validation.BlockValidator) {
 	sp.blockVal = bv
+}
+
+// SetProposerValidator wires the live-tip proposer check (elected validator for
+// the current height and view).
+func (sp *ServiceProvider) SetProposerValidator(fn func(*block.Block) error) {
+	sp.proposerValidator = fn
 }
 
 func (sp *ServiceProvider) EnsureAccount(addr types.Address) {
@@ -139,10 +146,28 @@ func (sp *ServiceProvider) ValidateBlock(b *block.Block) error {
 	}
 
 	if sp.blockVal != nil {
-		return sp.blockVal.ValidateContent(b)
+		return sp.blockVal.Validate(b)
 	}
 	_, err := chain.ValidateBlocks([]*block.Block{b})
 	return err
+}
+
+// ValidateLiveBlock validates a block arriving for the current tip (PubSub,
+// local proposal, or PrePrepare) including elected-proposer verification.
+func (sp *ServiceProvider) ValidateLiveBlock(b *block.Block) error {
+	if err := sp.ValidateBlock(b); err != nil {
+		return err
+	}
+	return sp.ValidateProposer(b)
+}
+
+// ValidateProposer checks the block miner against the elected proposer when a
+// proposer validator is configured.
+func (sp *ServiceProvider) ValidateProposer(b *block.Block) error {
+	if sp.proposerValidator == nil {
+		return nil
+	}
+	return sp.proposerValidator(b)
 }
 
 func (sp *ServiceProvider) ValidateBlockPoW(b *block.Block) bool {

@@ -228,9 +228,15 @@ func (ice *Ice) SetServiceProvider(provider *service.ServiceProvider) {
 			}
 		}
 	}
+	for _, p := range ice.PeerManager.GetPeers() {
+		if p != nil && !p.Address.IsEmpty() {
+			_ = ice.Consensus.BindValidatorAddress(p.ID, p.Address)
+		}
+	}
 
 	if ice.Consensus != nil {
 		ice.Consensus.SetServiceProvider(provider)
+		provider.SetProposerValidator(ice.Consensus.ValidateBlockProposer)
 		if pub != nil {
 			ice.Consensus.SetEventPublisher(pub)
 		}
@@ -310,6 +316,9 @@ func (ice *Ice) onPeerConnected(peerID peer.ID) {
 	}
 	peerInfo := ice.PeerManager.GetPeer(peerID)
 	if peerInfo != nil && peerInfo.IsReady {
+		if !peerInfo.Address.IsEmpty() {
+			_ = ice.Consensus.BindValidatorAddress(peerID, peerInfo.Address)
+		}
 		ice.Consensus.AddValidator(peerID)
 		metrics.SetValidatorCount(ice.Consensus.GetValidatorCount())
 		iceLogger().Infow("[ICE] Peer registered as validator (ready)",
@@ -334,6 +343,9 @@ func (ice *Ice) onPeerReady(peerID peer.ID, ready bool) {
 		return
 	}
 	if ready {
+		if p := ice.PeerManager.GetPeer(peerID); p != nil && !p.Address.IsEmpty() {
+			_ = ice.Consensus.BindValidatorAddress(peerID, p.Address)
+		}
 		ice.Consensus.AddValidator(peerID)
 	} else {
 		ice.Consensus.RemoveValidator(peerID)
@@ -519,19 +531,10 @@ func (ice *Ice) ProposeBlock(b *block.Block) error {
 	return fmt.Errorf("consensus not initialized")
 }
 
-// ShouldMine reports whether the local node should run PoW for the given height.
+// ShouldMine reports whether the local node is the elected proposer for the
+// given height. Connected observer peers that are not validators never block mining.
 func (ice *Ice) ShouldMine(height int) bool {
 	if ice.Consensus == nil {
-		return true
-	}
-	if ice.PeerManager != nil {
-		for _, pid := range ice.PeerManager.GetPeerIDs() {
-			if !ice.Consensus.IsValidator(pid) {
-				return false
-			}
-		}
-	}
-	if !ice.devValidators {
 		return true
 	}
 	return ice.Consensus.IsProposerForHeight(height)

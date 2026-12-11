@@ -6,14 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/cerera/config"
-	"github.com/gorilla/websocket"
 	"github.com/cerera/internal/logger"
 	"github.com/cerera/internal/service"
+	"github.com/gorilla/websocket"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -104,6 +105,15 @@ func HandleRequest(ctx context.Context, sec config.HttpSecConfig) http.HandlerFu
 			return
 		}
 		metricMethod = knownMetricMethod(ctx, request.Method)
+		if isAdminRPCMethod(request.Method) && !adminRPCAllowed(r, sec) {
+			metricStatus = "forbidden"
+			handlerLogger.Warnw("Blocked administrative RPC on unauthenticated non-loopback listener",
+				"method", request.Method,
+				"remote", r.RemoteAddr,
+			)
+			writeRPCError(w, request.ID, -32601, "Administrative method requires loopback access or AuthToken")
+			return
+		}
 		if request.Params == nil {
 			request.Params = json.RawMessage("[]")
 		}
@@ -176,6 +186,41 @@ func authorized(r *http.Request, token string) bool {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(header, prefix)), []byte(token)) == 1
+}
+
+func isAdminRPCMethod(method string) bool {
+	ns, name := service.ParseMethod(method)
+	switch service.ResolveServiceName(ns) {
+	case service.VAULT_SERVICE_NAME:
+		return name == "create" || name == "restore" || name == "verify"
+	case service.VALIDATOR_SERVICE_NAME:
+		return name == "send" || name == "create" || name == "_create"
+	case service.POOL_SERVICE_NAME:
+		return name == "removeFromPool"
+	default:
+		return false
+	}
+}
+
+func adminRPCAllowed(r *http.Request, sec config.HttpSecConfig) bool {
+	if sec.AllowUnsafeRPC || sec.AuthToken != "" {
+		return true
+	}
+	return isLoopbackHost(sec.BindAddr) || isLoopbackRemote(r.RemoteAddr)
+}
+
+func isLoopbackHost(host string) bool {
+	h := strings.TrimSpace(strings.ToLower(host))
+	return h == "127.0.0.1" || h == "::1" || h == "localhost"
+}
+
+func isLoopbackRemote(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(strings.TrimSpace(host))
+	return ip != nil && ip.IsLoopback()
 }
 
 func knownMetricMethod(ctx context.Context, method string) string {

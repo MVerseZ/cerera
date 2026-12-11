@@ -56,14 +56,15 @@ const (
 
 // Vote represents a single vote from a validator
 type Vote struct {
-	BlockHash   common.Hash `json:"blockHash"`
-	BlockHeight int         `json:"blockHeight"`
-	ViewID      int64       `json:"viewId"`
-	SequenceID  int64       `json:"sequenceId"`
-	VoterID     peer.ID     `json:"voterId"`
-	VoteType    VoteType    `json:"voteType"`
-	Signature   []byte      `json:"signature"`
-	Timestamp   time.Time   `json:"timestamp"`
+	BlockHash     common.Hash `json:"blockHash"`
+	BlockHeight   int         `json:"blockHeight"`
+	ViewID        int64       `json:"viewId"`
+	SequenceID    int64       `json:"sequenceId"`
+	VoterID       peer.ID     `json:"voterId"`
+	VoteType      VoteType    `json:"voteType"`
+	Signature     []byte      `json:"signature"`
+	CertSignature []byte      `json:"certSignature,omitempty"`
+	Timestamp     time.Time   `json:"timestamp"`
 }
 
 // RoundKey uniquely identifies a consensus round (ignores block hash).

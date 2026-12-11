@@ -116,8 +116,14 @@ func TestHandleViewChangeRequiresValidSignatureAndSingleStep(t *testing.T) {
 	if err := mgr.handleViewChange(valid, idB); err != nil {
 		t.Fatalf("valid signed view change rejected: %v", err)
 	}
+	if mgr.GetCurrentView() != 0 {
+		t.Fatalf("currentView = %d, want 0 before quorum (n=2 requires 2 votes)", mgr.GetCurrentView())
+	}
+	if err := mgr.RequestViewChange(1); err != nil {
+		t.Fatalf("RequestViewChange: %v", err)
+	}
 	if mgr.GetCurrentView() != 1 {
-		t.Fatalf("currentView = %d, want 1", mgr.GetCurrentView())
+		t.Fatalf("currentView = %d, want 1 after quorum", mgr.GetCurrentView())
 	}
 }
 

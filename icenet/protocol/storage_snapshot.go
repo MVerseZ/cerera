@@ -40,9 +40,9 @@ const (
 type VaultSnapshotKind uint8
 
 const (
-	VaultSnapshotAccounts         VaultSnapshotKind = 0
-	VaultSnapshotContractCode       VaultSnapshotKind = 1
-	VaultSnapshotContractStorage    VaultSnapshotKind = 2
+	VaultSnapshotAccounts        VaultSnapshotKind = 0
+	VaultSnapshotContractCode    VaultSnapshotKind = 1
+	VaultSnapshotContractStorage VaultSnapshotKind = 2
 )
 
 // StorageSnapshotChunk is one page of vault blobs from a peer.
@@ -178,6 +178,7 @@ func validateSnapshotBlob(kind VaultSnapshotKind, blob []byte) error {
 // handleStorageSnapshotStream serves one binary snapshot chunk per connection.
 func (h *Handler) handleStorageSnapshotStream(s network.Stream) {
 	defer s.Close()
+	defer recoverStreamPanic(s, "storage_snapshot")
 
 	remotePeer := s.Conn().RemotePeer()
 	protocolLogger().Debugw("Storage snapshot stream opened", "peer", remotePeer)

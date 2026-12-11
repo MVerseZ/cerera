@@ -83,11 +83,16 @@ type HttpSecConfig struct {
 	AllowedOrigins []string
 	// AuthToken, when non-empty, requires an "Authorization: Bearer <token>"
 	// header on the JSON-RPC and WebSocket endpoints. Metrics stay open for
-	// Prometheus. Empty keeps the API unauthenticated (dev default).
+	// Prometheus. When empty on a non-loopback listener, administrative RPC
+	// methods are refused unless AllowUnsafeRPC is set.
 	AuthToken string
 	// BindAddr limits the HTTP listener to a specific interface
-	// (e.g. "127.0.0.1" to accept only local connections). Empty binds all interfaces.
+	// (e.g. "127.0.0.1" to accept only local connections, the default).
+	// Empty binds all interfaces.
 	BindAddr string
+	// AllowUnsafeRPC explicitly permits key-bearing / wallet-admin RPC methods
+	// on a non-loopback listener without AuthToken. Never enable on public nodes.
+	AllowUnsafeRPC bool
 	// TLSCert is the path to the PEM certificate file used when TLS is enabled.
 	// Empty keeps the built-in default "./server.crt".
 	TLSCert string
@@ -96,7 +101,7 @@ type HttpSecConfig struct {
 	TLSKey string
 	// RateLimitRPS limits requests per second per client IP on the JSON-RPC and
 	// WebSocket endpoints (taken from the connection address, X-Forwarded-For is
-	// not trusted). 0 disables rate limiting (default, backwards compatible).
+	// not trusted). Default is 20 RPS; 0 disables rate limiting.
 	// /metrics is never limited.
 	RateLimitRPS float64
 	// RateLimitBurst is the token bucket size for RateLimitRPS. 0 derives a
@@ -197,7 +202,7 @@ func newDefaultConfig(seedNodes []string) *Config {
 			MaxSize: 256 * 256,
 		},
 		FAUCET: FaucetConfig{
-			Enabled:       boolPtr(true),
+			Enabled:       boolPtr(false),
 			MinAmount:     1,
 			MaxAmount:     1000,
 			CooldownHours: 1,
@@ -208,7 +213,10 @@ func newDefaultConfig(seedNodes []string) *Config {
 		},
 		SEC: Sec{
 			HTTP: HttpSecConfig{
-				TLS: false,
+				TLS:            false,
+				BindAddr:       "127.0.0.1",
+				RateLimitRPS:   20,
+				RateLimitBurst: 40,
 			},
 		},
 		NetCfg: NetworkConfig{

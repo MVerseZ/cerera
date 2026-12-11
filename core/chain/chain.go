@@ -654,6 +654,8 @@ func (bc *Chain) UpdateChain(newBlock *block.Block) error {
 			v.Confirmations += 1
 		}
 	}
+	// Confirmations is local chain metadata, never trusted from the wire.
+	newBlock.Confirmations = 0
 
 	bc.data = append(bc.data, newBlock)
 	bc.currentBlock = newBlock

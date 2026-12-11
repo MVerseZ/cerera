@@ -12,6 +12,7 @@ import (
 	"github.com/cerera/core/types"
 	"github.com/cerera/icenet/consensus"
 	"github.com/cerera/icenet/peers"
+	"github.com/cerera/icenet/protocol"
 	iceservice "github.com/cerera/icenet/service"
 	"github.com/libp2p/go-libp2p/core/peer"
 )
@@ -97,35 +98,44 @@ func TestStaticValidatorsUsedWhenDevModeDisabled(t *testing.T) {
 	}
 }
 
-func TestShouldMineWaitsForAllPeersToJoinValidatorSet(t *testing.T) {
+func TestShouldMineIgnoresObserverPeersAndRotatesProposer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	h := newPubSubTestHost(t)
 	pm := peers.NewManager(ctx, h, 10)
-	cm := consensus.NewManager(ctx, h, pm, peers.NewScorer(pm), types.Address{}, nil)
+	localAddr := types.HexToAddress("0x1000000000000000000000000000000000000000000000000000000000000001")
+	cm := consensus.NewManager(ctx, h, pm, peers.NewScorer(pm), localAddr, nil)
 	cm.SetSeedNodesConfigured(true)
 	cm.Start()
 	defer cm.Stop()
+
+	validatorB := peer.ID("validator-b")
+	cm.AddValidator(h.ID())
+	cm.AddValidator(validatorB)
 
 	h2 := newPubSubTestHost(t)
 	if err := h.Connect(ctx, peer.AddrInfo{ID: h2.ID(), Addrs: h2.Addrs()}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	remote := h2.ID()
+	observer := h2.ID()
 
 	deadline := time.Now().Add(2 * time.Second)
-	for pm.GetPeer(remote) == nil && time.Now().Before(deadline) {
+	for pm.GetPeer(observer) == nil && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	cm.AddValidator(h.ID())
-	ice := &Ice{ctx: ctx, cancel: cancel, Host: h, PeerManager: pm, Consensus: cm, devValidators: true}
-	if ice.ShouldMine(1) {
-		t.Fatal("ShouldMine must be false while a connected peer is not yet registered as validator")
+	pm.UpdatePeerInfo(observer, 0, protocol.Status{}, types.HexToAddress("0x2000000000000000000000000000000000000000000000000000000000000002"))
+	pm.MarkPeerReady(observer, true)
+
+	ice := &Ice{ctx: ctx, cancel: cancel, Host: h, PeerManager: pm, Consensus: cm, devValidators: false}
+	got1 := ice.ShouldMine(1)
+	got2 := ice.ShouldMine(2)
+	if got1 == got2 {
+		t.Fatalf("proposer must rotate across heights: height1=%v height2=%v", got1, got2)
 	}
-	cm.AddValidator(remote)
-	// With 2 validators, exactly one of the two nodes should mine height 1.
-	_ = ice.ShouldMine(1)
+	if got1 != (cm.ExpectedProposer(1, 0) == h.ID()) {
+		t.Fatal("ShouldMine must match deterministic proposer election regardless of observer peers")
+	}
 }
 
 func TestPubSubAccountAndSnapshotCannotOverwriteBalances(t *testing.T) {

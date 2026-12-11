@@ -28,6 +28,20 @@ func protocolLogger() *zap.SugaredLogger {
 	return logger.Named("protocol")
 }
 
+func recoverStreamPanic(s network.Stream, handlerName string) {
+	if r := recover(); r != nil {
+		var remote peer.ID
+		if s != nil && s.Conn() != nil {
+			remote = s.Conn().RemotePeer()
+		}
+		protocolLogger().Errorw("Recovered panic in protocol stream handler",
+			"handler", handlerName,
+			"peer", remote,
+			"panic", r,
+		)
+	}
+}
+
 // Handler handles protocol messages
 type Handler struct {
 	host            host.Host
@@ -95,6 +109,7 @@ const MaxBlocksPerRequest = 512
 // handleStatusStream handles incoming status protocol streams (node <-stream<- candidate)
 func (h *Handler) handleStatusStream(s network.Stream) {
 	defer s.Close()
+	defer recoverStreamPanic(s, "status")
 
 	remotePeer := s.Conn().RemotePeer()
 	protocolLogger().Debugw("Status stream opened", "peer", remotePeer)
@@ -180,6 +195,7 @@ func (h *Handler) handleStatusStream(s network.Stream) {
 // handleSyncStream handles incoming sync protocol streams
 func (h *Handler) handleSyncStream(s network.Stream) {
 	defer s.Close()
+	defer recoverStreamPanic(s, "sync")
 
 	remotePeer := s.Conn().RemotePeer()
 	protocolLogger().Debugw("Sync stream opened", "peer", remotePeer)
@@ -236,7 +252,11 @@ func (h *Handler) handleGetBlocksRequest(req *GetBlocksRequest, encoder *Encoder
 		return
 	}
 
-	// Clamp unbounded request fields before using them for allocation.
+	if req.Count <= 0 {
+		protocolLogger().Warnw("Rejecting non-positive GetBlocks count", "peer", peer, "count", req.Count)
+		_ = encoder.Encode(NewBlocksResponse(nil, req.StartHeight, 0, false))
+		return
+	}
 	if req.Count > MaxBlocksPerRequest {
 		req.Count = MaxBlocksPerRequest
 	}
@@ -272,6 +292,7 @@ func (h *Handler) handleGetBlocksRequest(req *GetBlocksRequest, encoder *Encoder
 // handleBlockStream handles incoming block protocol streams
 func (h *Handler) handleBlockStream(s network.Stream) {
 	defer s.Close()
+	defer recoverStreamPanic(s, "block")
 
 	remotePeer := s.Conn().RemotePeer()
 
@@ -306,6 +327,7 @@ func (h *Handler) handleBlockStream(s network.Stream) {
 // handleTxStream handles incoming transaction protocol streams
 func (h *Handler) handleTxStream(s network.Stream) {
 	defer s.Close()
+	defer recoverStreamPanic(s, "tx")
 
 	remotePeer := s.Conn().RemotePeer()
 
@@ -337,6 +359,7 @@ func (h *Handler) handleTxStream(s network.Stream) {
 // handleConsensusStream handles incoming consensus protocol streams
 func (h *Handler) handleConsensusStream(s network.Stream) {
 	defer s.Close()
+	defer recoverStreamPanic(s, "consensus")
 
 	remotePeer := s.Conn().RemotePeer()
 
@@ -372,6 +395,7 @@ func (h *Handler) handleConsensusStream(s network.Stream) {
 // handlePingStream handles incoming ping protocol streams
 func (h *Handler) handlePingStream(s network.Stream) {
 	defer s.Close()
+	defer recoverStreamPanic(s, "ping")
 
 	remotePeer := s.Conn().RemotePeer()
 

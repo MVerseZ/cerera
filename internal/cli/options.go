@@ -86,11 +86,8 @@ func ParseOptions(args []string) (Options, error) {
 		}
 		if *inMem {
 			cfg.SetInMem(true)
-		} else {
-			cfg.IN_MEM = false
-			if err := cfg.WriteConfigToFile(); err != nil {
-				return opts, fmt.Errorf("write config: %w", err)
-			}
+		} else if cfg.IN_MEM {
+			cfg.SetInMem(false)
 		}
 		logPath = filepath.Join(*dataDir, "logfile")
 	} else {

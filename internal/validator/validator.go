@@ -182,6 +182,16 @@ func (v *CoreValidator) initBlockValidator() {
 			}
 			return parent.Head.Difficulty, nil
 		},
+		ParentTimestamp: func(height int) (uint64, error) {
+			if v.Chain == nil {
+				return 0, errors.New("chain not set")
+			}
+			parent := v.Chain.GetBlockByHeight(height)
+			if parent == nil || parent.Head == nil {
+				return 0, fmt.Errorf("parent block at height %d not found", height)
+			}
+			return parent.Head.Timestamp, nil
+		},
 		SkipPoWAtGenesis: true,
 	}
 	chain.BlockContentValidator = v.ValidateBlockContent

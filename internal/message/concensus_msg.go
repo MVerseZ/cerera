@@ -59,10 +59,12 @@ type PrePrepare struct {
 
 type PrepareMsg map[int64]*Prepare
 type Prepare struct {
-	ViewID     int64  `json:"viewID"`
-	SequenceID int64  `json:"sequenceID"`
-	Digest     string `json:"digest"`
-	NodeID     int64  `json:"nodeID"`
+	ViewID     int64   `json:"viewID"`
+	SequenceID int64   `json:"sequenceID"`
+	Digest     string  `json:"digest"`
+	NodeID     int64   `json:"nodeID"`
+	VoterID    peer.ID `json:"voterID,omitempty"`
+	Signature  []byte  `json:"signature,omitempty"`
 }
 
 type Commit struct {

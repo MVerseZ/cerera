@@ -29,6 +29,7 @@ services:
     volumes:
       - node1_data:/app/data
       - node1_config:/app/config
+      - ./config.public.json:/app/data/config.json:ro
     restart: unless-stopped
     logging: *default-logging
     networks:

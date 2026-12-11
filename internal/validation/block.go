@@ -8,10 +8,19 @@ import (
 	"github.com/cerera/core/common"
 	"github.com/cerera/core/storage"
 	"github.com/cerera/core/types"
+	"github.com/cerera/pallada"
 )
 
 // MaxFaucetTxPerBlock bounds zero-fee faucet mint transactions in a single block.
 const MaxFaucetTxPerBlock = 32
+
+// MaxBlockTransactions caps the total number of transactions in a block,
+// including coinbase and faucet transactions.
+const MaxBlockTransactions = 1024
+
+// MaxBlockSizeBytes caps the serialized wire size of a block (8 MiB, below the
+// 16 MiB P2P frame limit).
+const MaxBlockSizeBytes = 8 * 1024 * 1024
 
 // MaxBlockFutureDrift bounds how far a block timestamp may lead local time.
 const MaxBlockFutureDrift = 2 * time.Minute
@@ -24,6 +33,7 @@ type BlockValidator struct {
 	TxTable            *storage.TxTable
 	StateRootAfter     func(*block.Block) (common.Hash, error)
 	ExpectedDifficulty func(height int) (uint64, error)
+	ParentTimestamp    func(height int) (uint64, error)
 	SkipPoWAtGenesis   bool
 }
 
@@ -39,10 +49,41 @@ func (bv *BlockValidator) ValidatePoW(b *block.Block) bool {
 	return err == nil && ok
 }
 
+// Validate performs full consensus validation: content, PoW target, and parent
+// timestamp monotonicity.
+func (bv *BlockValidator) Validate(b *block.Block) error {
+	if err := bv.ValidateContent(b); err != nil {
+		return err
+	}
+	if !bv.ValidatePoW(b) {
+		return fmt.Errorf("invalid proof of work")
+	}
+	if b.Head.Height > 0 && bv.ParentTimestamp != nil {
+		parentTS, err := bv.ParentTimestamp(b.Head.Height - 1)
+		if err != nil {
+			return fmt.Errorf("resolve parent timestamp: %w", err)
+		}
+		if b.Head.Timestamp <= parentTS {
+			return fmt.Errorf("block timestamp %d must be greater than parent timestamp %d", b.Head.Timestamp, parentTS)
+		}
+	}
+	return nil
+}
+
 // ValidateContent checks header fields, transaction layout, gas accounting, and state root.
 func (bv *BlockValidator) ValidateContent(b *block.Block) error {
 	if b == nil || b.Head == nil {
 		return fmt.Errorf("block is nil")
+	}
+	if len(b.Transactions) > MaxBlockTransactions {
+		return fmt.Errorf("too many transactions in block: %d (max %d)", len(b.Transactions), MaxBlockTransactions)
+	}
+	wireSize, err := block.SerializedSize(b)
+	if err != nil {
+		return fmt.Errorf("measure block size: %w", err)
+	}
+	if wireSize > MaxBlockSizeBytes {
+		return fmt.Errorf("block size %d exceeds maximum %d", wireSize, MaxBlockSizeBytes)
 	}
 	head := b.Head
 	if head.GasUsed > head.GasLimit {
@@ -102,7 +143,17 @@ func (bv *BlockValidator) ValidateContent(b *block.Block) error {
 		}
 		switch txs[i].Type() {
 		case types.LegacyTxType:
-			gasSum += uint64(txs[i].Gas())
+			txGas := uint64(txs[i].Gas())
+			if txGas < pallada.MinTransferGas {
+				return fmt.Errorf("block tx %d gas too low: got %d, need >= %d", i, txGas, pallada.MinTransferGas)
+			}
+			if txs[i].GasPrice() == nil || txs[i].GasPrice().Sign() <= 0 {
+				return fmt.Errorf("block tx %d has non-positive gas price", i)
+			}
+			if gasSum > head.GasLimit || txGas > head.GasLimit-gasSum {
+				return fmt.Errorf("block legacy gas sum exceeds gasLimit %d", head.GasLimit)
+			}
+			gasSum += txGas
 		case types.FaucetTxType:
 			faucetCount++
 			if faucetCount > MaxFaucetTxPerBlock {
@@ -144,9 +195,6 @@ func (bv *BlockValidator) ValidateOrphan(b *block.Block, parent *block.Block) er
 	if b == nil || b.Head == nil {
 		return fmt.Errorf("block is nil")
 	}
-	if !bv.ValidatePoW(b) {
-		return fmt.Errorf("invalid proof of work")
-	}
 	if parent == nil {
 		if b.Head.Height != 0 {
 			return fmt.Errorf("orphan block missing parent")
@@ -162,5 +210,5 @@ func (bv *BlockValidator) ValidateOrphan(b *block.Block, parent *block.Block) er
 			return fmt.Errorf("unexpected orphan height %d, want %d", b.Head.Height, parent.Head.Height+1)
 		}
 	}
-	return bv.ValidateContent(b)
+	return bv.Validate(b)
 }

@@ -139,17 +139,14 @@ func (v *D5Vault) VerifyAccount(addr types.Address, pass string) (types.Address,
 	if acc == nil {
 		return types.EmptyAddress(), ErrAccountNotFound
 	}
-	if verifier := v.loadPassVerifier(addr); verifier != nil {
-		if len(verifier) != passVerifierSaltLen+blake2b.Size256 {
-			return types.EmptyAddress(), ErrWrongCredentials
-		}
-		salt := verifier[:passVerifierSaltLen]
-		want := verifier[passVerifierSaltLen:]
-		if subtle.ConstantTimeCompare(want, computePassVerifier(salt, pass)) != 1 {
-			return types.EmptyAddress(), ErrWrongCredentials
-		}
+	verifier := v.loadPassVerifier(addr)
+	if len(verifier) != passVerifierSaltLen+blake2b.Size256 {
+		return types.EmptyAddress(), ErrWrongCredentials
 	}
-	// Accounts without a stored verifier (synced from peers or created by
-	// older versions) fall back to the existence check above.
+	salt := verifier[:passVerifierSaltLen]
+	want := verifier[passVerifierSaltLen:]
+	if subtle.ConstantTimeCompare(want, computePassVerifier(salt, pass)) != 1 {
+		return types.EmptyAddress(), ErrWrongCredentials
+	}
 	return acc.Address, nil
 }

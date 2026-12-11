@@ -152,11 +152,11 @@ Cerera generates configuration automatically on startup. You can also provide a 
     "MaxSize": 1024
   },
   "FAUCET": {
-    "Enabled": true,
+    "Enabled": false,
     "MinAmount": 1,
     "MaxAmount": 1000,
     "CooldownHours": 1,
-    "SignerAddress": "0x..."
+    "SignerAddress": ""
   },
   "IN_MEM": false,
   "AUTOGEN": true,
@@ -167,9 +167,10 @@ Cerera generates configuration automatically on startup. You can also provide a 
       "TLSKey": "",
       "AllowedOrigins": [],
       "AuthToken": "",
-      "BindAddr": "",
-      "RateLimitRPS": 0,
-      "RateLimitBurst": 0,
+      "BindAddr": "127.0.0.1",
+      "AllowUnsafeRPC": false,
+      "RateLimitRPS": 20,
+      "RateLimitBurst": 40,
       "TrustedProxy": ""
     }
   }
@@ -216,11 +217,11 @@ Prometheus metrics: `GET /metrics`.
 
 Browser cross-origin access is configured with `SEC.HTTP.AllowedOrigins` in `config.json`. An empty list allows same-origin requests only.
 
-**Protecting the API (production):** the JSON-RPC and WebSocket endpoints are unauthenticated by default. For any node exposed beyond localhost, set:
+**Protecting the API (production):** by default the HTTP listener binds to `127.0.0.1` with rate limiting enabled (`20` RPS, burst `40`) and the faucet disabled. For any node exposed beyond localhost, set:
 
-- `SEC.HTTP.AuthToken` — requires an `Authorization: Bearer <token>` header on RPC and `/ws` requests (`/metrics` stays open for Prometheus). Requests without a valid token get HTTP 401.
-- `SEC.HTTP.BindAddr` — e.g. `"127.0.0.1"` to accept only local connections (put nginx/Caddy with auth or TLS in front for remote access).
-- `SEC.HTTP.RateLimitRPS` / `SEC.HTTP.RateLimitBurst` — per-client-IP token bucket on the JSON-RPC and WebSocket endpoints (`0` disables, the default). By default the client IP is taken from the connection address. Behind a local reverse proxy (such as nginx on the same host), set `SEC.HTTP.TrustedProxy` (e.g. `"127.0.0.1"`) to honor `X-Forwarded-For` only from that peer; untrusted peers cannot spoof it. `/metrics` is never limited.
+- `SEC.HTTP.AuthToken` — requires an `Authorization: Bearer <token>` header on RPC and `/ws` requests (`/metrics` stays open for Prometheus). Requests without a valid token get HTTP 401. Without `AuthToken` on a non-loopback listener, administrative methods (`account.create`, `account.restore`, `account.verify`, `transaction._create`, `transaction.send`, `pool.removeFromPool`) are refused unless `SEC.HTTP.AllowUnsafeRPC` is explicitly set to `true` (not recommended).
+- `SEC.HTTP.BindAddr` — defaults to `"127.0.0.1"` to accept only local connections (put nginx/Caddy with auth or TLS in front for remote access).
+- `SEC.HTTP.RateLimitRPS` / `SEC.HTTP.RateLimitBurst` — per-client-IP token bucket on the JSON-RPC and WebSocket endpoints (`0` disables; default is `20` RPS / burst `40`). By default the client IP is taken from the connection address. Behind a local reverse proxy (such as nginx on the same host), set `SEC.HTTP.TrustedProxy` (e.g. `"127.0.0.1"`) to honor `X-Forwarded-For` only from that peer; untrusted peers cannot spoof it. `/metrics` is never limited.
 - When running behind nginx (`deployments/nginx/cerera.conf`), you can also enforce TLS and request rate limiting (`limit_req`) at the proxy and protect `/grafana/` and `/prometheus/` with basic auth.
 - `SEC.HTTP.TLS: true` with `server.crt`/`server.key` in the working directory (override the paths with `SEC.HTTP.TLSCert` / `SEC.HTTP.TLSKey`), or terminate TLS at the reverse proxy.
 

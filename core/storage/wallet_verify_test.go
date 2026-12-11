@@ -63,12 +63,12 @@ func TestVerifyAccountChecksPassphrase(t *testing.T) {
 func TestVerifyAccountWithoutStoredVerifier(t *testing.T) {
 	v := verifyTestVault(t)
 
-	// Accounts that appear without Create/Restore (e.g. synced from peers)
-	// have no verifier; verification falls back to the existence check.
+	// Accounts that appear without Create/Restore (e.g. node placeholders or
+	// recipients of transfers) have no verifier and must never verify.
 	addr := types.HexToAddress("0x1111111111111111111111111111111111111111111111111111111111111111")
 	v.EnsureAccount(addr)
 
-	if _, err := v.VerifyAccount(addr, "anything"); err != nil {
-		t.Fatalf("account without verifier must fall back to existence check, got %v", err)
+	if _, err := v.VerifyAccount(addr, "anything"); err != ErrWrongCredentials {
+		t.Fatalf("account without verifier must be rejected with ErrWrongCredentials, got %v", err)
 	}
 }

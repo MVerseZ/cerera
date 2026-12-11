@@ -170,6 +170,7 @@ func TestTwoNodeConsensusFinalizesFaucetBlock(t *testing.T) {
 		Node:       addrA,
 		PrevHash:   genesis.Hash,
 		Root:       common.EmptyRootHash,
+		Timestamp:  uint64(time.Now().UnixMilli()),
 	})
 	b.Transactions = []types.GTransaction{
 		p.GetPendingTransactions()[0],

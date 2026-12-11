@@ -381,6 +381,11 @@ func (bc *Chain) Reorg(newCanonical []*block.Block) error {
 		bc.data = append(bc.data, b)
 		bc.currentBlock = b
 	}
+	for i, b := range bc.data {
+		if b != nil {
+			b.Confirmations = len(bc.data) - 1 - i
+		}
+	}
 	bc.recalcInfoLocked()
 	bc.mu.Unlock()
 

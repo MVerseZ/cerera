@@ -270,6 +270,22 @@ func TestHttpSecTLSDefaults(t *testing.T) {
 	}
 }
 
+func TestNewDefaultConfigIsSecure(t *testing.T) {
+	cfg := newDefaultConfig(nil)
+	if cfg.SEC.HTTP.BindAddr != "127.0.0.1" {
+		t.Fatalf("default BindAddr = %q, want 127.0.0.1", cfg.SEC.HTTP.BindAddr)
+	}
+	if cfg.SEC.HTTP.RateLimitRPS <= 0 {
+		t.Fatalf("default RateLimitRPS = %v, want > 0", cfg.SEC.HTTP.RateLimitRPS)
+	}
+	if cfg.FAUCET.Enabled == nil || *cfg.FAUCET.Enabled {
+		t.Fatal("faucet must be disabled by default")
+	}
+	if cfg.SEC.HTTP.AllowUnsafeRPC {
+		t.Fatal("AllowUnsafeRPC must be false by default")
+	}
+}
+
 func TestReadConfigTLSCertKey(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, ConfigFileName)

@@ -231,6 +231,18 @@ func (psm *PubSubManager) Stop() {
 	iceLogger().Infow("PubSub manager stopped")
 }
 
+func safePubSubCallback(name string, fn func()) {
+	if fn == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			iceLogger().Errorw("Recovered panic in PubSub callback", "callback", name, "panic", r)
+		}
+	}()
+	fn()
+}
+
 // handleBlocks processes incoming block messages
 func (psm *PubSubManager) handleBlocks() {
 	for {
@@ -280,13 +292,18 @@ func (psm *PubSubManager) handleBlocks() {
 
 				// Call callback
 				if psm.onBlock != nil {
-					psm.onBlock(blockMsg.Block, msg.ReceivedFrom)
+					cb := psm.onBlock
+					b := blockMsg.Block
+					from := msg.ReceivedFrom
+					safePubSubCallback("block", func() { cb(b, from) })
 				}
 			}
 
 		case PubSubMsgTypeBlockHash:
 			if psm.onBlockHash != nil {
-				psm.onBlockHash(blockMsg.Hash, blockMsg.Height, msg.ReceivedFrom)
+				cb := psm.onBlockHash
+				h, height, from := blockMsg.Hash, blockMsg.Height, msg.ReceivedFrom
+				safePubSubCallback("block_hash", func() { cb(h, height, from) })
 			}
 		}
 	}
@@ -313,15 +330,11 @@ func (psm *PubSubManager) handleTxs() {
 		var pubsubMsg PubSubMessage
 		if err := json.Unmarshal(msg.Data, &pubsubMsg); err != nil {
 			iceLogger().Warnw("Failed to unmarshal tx message", "error", err)
-			if psm.onTxRejected != nil {
-				psm.onTxRejected(msg.ReceivedFrom, "malformed transaction envelope")
-			}
+			psm.notifyTxRejected(msg.ReceivedFrom, "malformed transaction envelope")
 			continue
 		}
 		if pubsubMsg.Type != PubSubMsgTypeTx {
-			if psm.onTxRejected != nil {
-				psm.onTxRejected(msg.ReceivedFrom, "unexpected transaction message type")
-			}
+			psm.notifyTxRejected(msg.ReceivedFrom, "unexpected transaction message type")
 			continue
 		}
 
@@ -335,26 +348,31 @@ func (psm *PubSubManager) handleTxs() {
 		var txMsg TxMessage
 		if err := json.Unmarshal(pubsubMsg.Payload, &txMsg); err != nil {
 			iceLogger().Warnw("Failed to unmarshal tx payload", "error", err)
-			if psm.onTxRejected != nil {
-				psm.onTxRejected(msg.ReceivedFrom, "malformed transaction payload")
-			}
+			psm.notifyTxRejected(msg.ReceivedFrom, "malformed transaction payload")
 			continue
 		}
 
 		if txMsg.Tx != nil {
 			if txMsg.Tx.Hash() != txMsg.Hash {
-				if psm.onTxRejected != nil {
-					psm.onTxRejected(msg.ReceivedFrom, "transaction hash does not match payload")
-				}
+				psm.notifyTxRejected(msg.ReceivedFrom, "transaction hash does not match payload")
 				continue
 			}
 
 			if psm.onTx != nil {
-				psm.onTx(txMsg.Tx, msg.ReceivedFrom)
+				cb := psm.onTx
+				tx, from := txMsg.Tx, msg.ReceivedFrom
+				safePubSubCallback("tx", func() { cb(tx, from) })
 			}
-		} else if psm.onTxRejected != nil {
-			psm.onTxRejected(msg.ReceivedFrom, "empty transaction")
+		} else {
+			psm.notifyTxRejected(msg.ReceivedFrom, "empty transaction")
 		}
+	}
+}
+
+func (psm *PubSubManager) notifyTxRejected(from peer.ID, reason string) {
+	if psm.onTxRejected != nil {
+		cb := psm.onTxRejected
+		safePubSubCallback("tx_rejected", func() { cb(from, reason) })
 	}
 }
 
@@ -391,7 +409,9 @@ func (psm *PubSubManager) handleConsensus() {
 
 		// Call callback
 		if psm.onConsensus != nil {
-			psm.onConsensus(consensusMsg.ConsensusType, consensusMsg.Data, msg.ReceivedFrom)
+			cb := psm.onConsensus
+			ct, data, from := consensusMsg.ConsensusType, consensusMsg.Data, msg.ReceivedFrom
+			safePubSubCallback("consensus", func() { cb(ct, data, from) })
 		}
 	}
 }
@@ -438,7 +458,9 @@ func (psm *PubSubManager) handleAccounts() {
 		}
 
 		if psm.onAccount != nil {
-			psm.onAccount(accMsg.Account, msg.ReceivedFrom)
+			cb := psm.onAccount
+			acc, from := accMsg.Account, msg.ReceivedFrom
+			safePubSubCallback("account", func() { cb(acc, from) })
 		}
 	}
 }

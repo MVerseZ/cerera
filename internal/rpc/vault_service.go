@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"strings"
 
 	"github.com/cerera/config"
 	"github.com/cerera/core/common"
@@ -88,7 +89,7 @@ func VaultMethods(v *storage.D5Vault, faucetCfg *config.FaucetConfig, minter Fau
 			if err != nil {
 				return false, nil
 			}
-			return rAddr.Hex() == addrHex, nil
+			return strings.EqualFold(rAddr.Hex(), strings.TrimSpace(addrHex)), nil
 		},
 		"getBalance": func(ctx context.Context, params []any) (any, error) {
 			if len(params) < 1 {

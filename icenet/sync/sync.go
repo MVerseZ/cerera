@@ -314,44 +314,55 @@ func (m *Manager) syncChainWithPeer(peerID peer.ID, startHeight, targetHeight in
 		// Process blocks
 		processedCount := 0
 		for _, b := range blocks {
-			if b == nil {
-				continue
+			if b == nil || b.Head == nil {
+				syncLogger().Warnw("Peer returned nil block in batch — aborting sync", "peer", peerID)
+				m.peerTracker.RecordFailure(peerID)
+				return
+			}
+			if b.Head.Height != currentHeight+1 {
+				syncLogger().Warnw("Peer returned unexpected block height — aborting sync",
+					"peer", peerID,
+					"gotHeight", b.Head.Height,
+					"wantHeight", currentHeight+1,
+				)
+				m.progress.RecordError(fmt.Sprintf("unexpected block height %d, want %d", b.Head.Height, currentHeight+1))
+				m.peerTracker.RecordFailure(peerID)
+				return
 			}
 
 			// Validate block
 			if m.serviceProvider != nil {
 				if err := m.serviceProvider.ValidateBlock(b); err != nil {
-					syncLogger().Warnw("Block validation failed",
+					syncLogger().Warnw("Block validation failed — aborting sync with peer",
+						"peer", peerID,
 						"height", b.Head.Height,
 						"hash", b.Hash,
 						"error", err,
 					)
 					m.progress.RecordError(fmt.Sprintf("validation failed for block %d: %s", b.Head.Height, err))
-					continue
+					m.peerTracker.RecordFailure(peerID)
+					return
 				}
 
 				// Add block to chain
 				if err := m.serviceProvider.AddBlock(b); err != nil {
-					syncLogger().Warnw("Failed to add block",
+					syncLogger().Warnw("Failed to add block — stopping batch",
+						"peer", peerID,
 						"height", b.Head.Height,
 						"hash", b.Hash,
 						"error", err,
 					)
 					m.progress.RecordError(fmt.Sprintf("failed to add block %d: %s", b.Head.Height, err))
 					if strings.Contains(err.Error(), "Prev hash diff") {
-						syncLogger().Warnw("Sync fork detected — stopping batch",
-							"peer", peerID,
-							"height", b.Head.Height,
-							"localHeight", currentHeight,
-						)
 						if m.forkDetector != nil {
 							localHead := m.serviceProvider.GetBlockByHeight(currentHeight)
 							m.forkDetector.OnPrevHashMismatch(localHead, b, peerID)
 							m.forkDetector.ProcessOrphan(b, peerID)
 						}
-						break
+						return
 					}
-					continue
+					m.peerTracker.RecordFailure(peerID)
+					return
 				}
 			}
 
@@ -369,6 +380,11 @@ func (m *Manager) syncChainWithPeer(peerID peer.ID, startHeight, targetHeight in
 			if m.forkDetector != nil {
 				m.forkDetector.OnBlockLinked(b)
 			}
+		}
+
+		if processedCount == 0 {
+			syncLogger().Warnw("Batch made no progress — aborting sync", "peer", peerID, "height", currentHeight)
+			return
 		}
 
 		// Update progress
@@ -666,7 +682,7 @@ func (m *Manager) HandleNewBlock(b *block.Block, fromPeer peer.ID) error {
 	if b.Head.Height == currentHeight+1 {
 		// Validate and add
 		if m.serviceProvider != nil {
-			if err := m.serviceProvider.ValidateBlock(b); err != nil {
+			if err := m.serviceProvider.ValidateLiveBlock(b); err != nil {
 				return fmt.Errorf("block validation failed: %w", err)
 			}
 
