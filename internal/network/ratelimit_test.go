@@ -110,3 +110,21 @@ func TestRateLimitMiddlewareDisabled(t *testing.T) {
 		t.Fatal("middleware must be nil when RateLimitRPS is 0")
 	}
 }
+
+func TestClientIPTrustedProxy(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req.RemoteAddr = "127.0.0.1:54321"
+	req.Header.Set("X-Forwarded-For", "203.0.113.10, 127.0.0.1")
+
+	if got := clientIP(req, ""); got != "127.0.0.1" {
+		t.Fatalf("without trusted proxy must use RemoteAddr, got %s", got)
+	}
+	if got := clientIP(req, "127.0.0.1"); got != "203.0.113.10" {
+		t.Fatalf("trusted proxy must forward client IP, got %s", got)
+	}
+
+	req.RemoteAddr = "198.51.100.5:1234"
+	if got := clientIP(req, "127.0.0.1"); got != "198.51.100.5" {
+		t.Fatalf("untrusted peer must not spoof X-Forwarded-For, got %s", got)
+	}
+}

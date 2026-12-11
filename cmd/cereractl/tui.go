@@ -43,8 +43,12 @@ func runTUI(args []string) {
 	httpPort := fs.Int("http", 0, "HTTP RPC port used when starting a local node (defaults to --endpoint port)")
 	refreshInterval := fs.Duration("refresh", 3*time.Second, "How often to refresh node data")
 	mining := fs.Bool("miner", true, "Enable mining when starting a local node")
+	tokenFlag := fs.String("auth-token", "", "Bearer token for node RPC (default CERERA_AUTH_TOKEN)")
 	if err := fs.Parse(args); err != nil {
 		return
+	}
+	if *tokenFlag != "" {
+		authToken = *tokenFlag
 	}
 	if *httpPort < 0 || *httpPort > 65535 || (hasFlag(args, "-http", "--http") && *httpPort == 0) {
 		fmt.Fprintln(os.Stderr, "tui: --http must be between 1 and 65535")

@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	vaultKeysFileName     = ".vault_keys"
-	defaultVaultKeyPass   = "NODE_PASS"
-	envVaultMnemonic      = "VAULT_MNEMONIC"
-	envVaultPassphrase    = "VAULT_PASSPHRASE"
+	vaultKeysFileName   = ".vault_keys"
+	defaultVaultKeyPass = "NODE_PASS"
+	envVaultMnemonic    = "VAULT_MNEMONIC"
+	envVaultPassphrase  = "VAULT_PASSPHRASE"
 )
 
 type vaultKeysFile struct {
@@ -62,10 +62,7 @@ func setKeysFromMnemonic(mnemonic, pass string) error {
 	if err := SetKeys(masterKey, publicKey); err != nil {
 		return err
 	}
-	vltlogger().Infow("Vault keys loaded",
-		"masterKey", masterKey.B58Serialize(),
-		"publicKey", publicKey.B58Serialize(),
-	)
+	vltlogger().Infow("Vault keys loaded")
 	return nil
 }
 
@@ -109,10 +106,6 @@ func ensureVaultKeys(vaultDir string) error {
 	if err := os.WriteFile(keyPath, payload, 0600); err != nil {
 		return fmt.Errorf("write %s: %w", keyPath, err)
 	}
-	vltlogger().Infow("Vault encryption keys created",
-		"path", keyPath,
-		"mnemonic", mnemonic,
-		"passphrase", defaultVaultKeyPass,
-	)
+	vltlogger().Infow("Vault encryption keys created", "path", keyPath)
 	return nil
 }

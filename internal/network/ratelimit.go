@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,20 +34,19 @@ type limiterEntry struct {
 	lastSeen time.Time
 }
 
-// ipRateLimiter applies a token-bucket rate limit per client IP. The node
-// listens directly on the public interface, so the client IP is taken from
-// r.RemoteAddr; X-Forwarded-For is intentionally NOT trusted (node-only
-// deployment, no reverse proxy in front — behind a proxy every client would
-// share the proxy IP).
+// ipRateLimiter applies a token-bucket rate limit per client IP. The client IP
+// comes from r.RemoteAddr unless the direct peer matches trustedProxy, in which
+// case the first valid IP in X-Forwarded-For is used.
 type ipRateLimiter struct {
-	mu       sync.Mutex
-	limiters map[string]*limiterEntry
-	rps      float64
-	burst    int
-	idleTTL  time.Duration
-	gcEvery  time.Duration
-	stopGC   chan struct{}
-	gcOnce   sync.Once
+	mu           sync.Mutex
+	limiters     map[string]*limiterEntry
+	rps          float64
+	burst        int
+	trustedProxy string
+	idleTTL      time.Duration
+	gcEvery      time.Duration
+	stopGC       chan struct{}
+	gcOnce       sync.Once
 }
 
 func newIPRateLimiter(rps float64, burst int) *ipRateLimiter {
@@ -110,9 +110,9 @@ func (rl *ipRateLimiter) getLimiter(ip string) *rate.Limiter {
 	return e.lim
 }
 
-// clientIP extracts the host part of r.RemoteAddr. Malformed values yield an
-// empty string, meaning the request cannot be attributed to a client.
-func clientIP(r *http.Request) string {
+// clientIP extracts the client IP from r.RemoteAddr, honoring X-Forwarded-For
+// only when the direct peer is the explicitly configured trusted proxy.
+func clientIP(r *http.Request, trustedProxy string) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
@@ -120,12 +120,20 @@ func clientIP(r *http.Request) string {
 	if net.ParseIP(host) == nil {
 		return ""
 	}
+	if trustedProxy != "" && host == trustedProxy {
+		for _, part := range strings.Split(r.Header.Get("X-Forwarded-For"), ",") {
+			candidate := strings.TrimSpace(part)
+			if ip := net.ParseIP(candidate); ip != nil {
+				return ip.String()
+			}
+		}
+	}
 	return host
 }
 
 func (rl *ipRateLimiter) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := clientIP(r)
+		ip := clientIP(r, rl.trustedProxy)
 		if ip == "" {
 			next.ServeHTTP(w, r)
 			return
@@ -148,6 +156,7 @@ func rateLimitMiddleware(ctx context.Context, sec config.HttpSecConfig) func(htt
 		return nil
 	}
 	rl := newIPRateLimiter(sec.RateLimitRPS, sec.RateLimitBurst)
+	rl.trustedProxy = sec.TrustedProxy
 	go func() {
 		<-ctx.Done()
 		rl.close()

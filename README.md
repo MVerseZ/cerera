@@ -169,7 +169,8 @@ Cerera generates configuration automatically on startup. You can also provide a 
       "AuthToken": "",
       "BindAddr": "",
       "RateLimitRPS": 0,
-      "RateLimitBurst": 0
+      "RateLimitBurst": 0,
+      "TrustedProxy": ""
     }
   }
 }
@@ -219,7 +220,8 @@ Browser cross-origin access is configured with `SEC.HTTP.AllowedOrigins` in `con
 
 - `SEC.HTTP.AuthToken` — requires an `Authorization: Bearer <token>` header on RPC and `/ws` requests (`/metrics` stays open for Prometheus). Requests without a valid token get HTTP 401.
 - `SEC.HTTP.BindAddr` — e.g. `"127.0.0.1"` to accept only local connections (put nginx/Caddy with auth or TLS in front for remote access).
-- `SEC.HTTP.RateLimitRPS` / `SEC.HTTP.RateLimitBurst` — per-client-IP token bucket on the JSON-RPC and WebSocket endpoints (`0` disables, the default). The client IP is taken from the connection address; `X-Forwarded-For` is not trusted, so rate limiting is exact only when the node is exposed directly, not behind a reverse proxy. `/metrics` is never limited.
+- `SEC.HTTP.RateLimitRPS` / `SEC.HTTP.RateLimitBurst` — per-client-IP token bucket on the JSON-RPC and WebSocket endpoints (`0` disables, the default). By default the client IP is taken from the connection address. Behind a local reverse proxy (such as nginx on the same host), set `SEC.HTTP.TrustedProxy` (e.g. `"127.0.0.1"`) to honor `X-Forwarded-For` only from that peer; untrusted peers cannot spoof it. `/metrics` is never limited.
+- When running behind nginx (`deployments/nginx/cerera.conf`), you can also enforce TLS and request rate limiting (`limit_req`) at the proxy and protect `/grafana/` and `/prometheus/` with basic auth.
 - `SEC.HTTP.TLS: true` with `server.crt`/`server.key` in the working directory (override the paths with `SEC.HTTP.TLSCert` / `SEC.HTTP.TLSKey`), or terminate TLS at the reverse proxy.
 
 ### Request format
@@ -488,7 +490,7 @@ cereractl tui --node-bin ./cerera --data-dir ./data --port 31000 --http 8080 --m
 cereractl send --to 0x1234 --amount 1.25 --http 9090
 ```
 
-`send` signs locally with the node key (default `ddddd.nodekey.pem`), displays the sender, recipient, amount, nonce, and chain ID, then asks for confirmation. Use `--node-key`, `--data-dir`, or `--endpoint` for non-default paths and endpoints. `--yes` skips the confirmation. Only the signed transaction is sent over RPC. `backup`, `restore`, and `inspect` remain explicit non-interactive subcommands.
+`send` signs locally with the node key (default `ddddd.nodekey.pem`), displays the sender, recipient, amount, nonce, and chain ID, then asks for confirmation. Use `--node-key`, `--data-dir`, or `--endpoint` for non-default paths and endpoints. `--yes` skips the confirmation. Only the signed transaction is sent over RPC. If the node requires `SEC.HTTP.AuthToken`, pass `--auth-token <token>` to `send` or `tui`, or set the `CERERA_AUTH_TOKEN` environment variable. `backup`, `restore`, and `inspect` remain explicit non-interactive subcommands.
 
 ```bash
 # Backup (node stopped)

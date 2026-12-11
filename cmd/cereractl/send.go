@@ -32,8 +32,12 @@ func runSend(args []string) {
 	nodeKey := fs.String("node-key", "ddddd.nodekey.pem", "Local node private key PEM file")
 	dataDir := fs.String("data-dir", defaultDataDir(), "Directory containing the node config.json")
 	yes := fs.Bool("yes", false, "Send without interactive confirmation")
+	tokenFlag := fs.String("auth-token", "", "Bearer token for node RPC (default CERERA_AUTH_TOKEN)")
 	if err := fs.Parse(args); err != nil {
 		return
+	}
+	if *tokenFlag != "" {
+		authToken = *tokenFlag
 	}
 	if *httpPort < 0 || *httpPort > 65535 || (hasFlag(args, "-http", "--http") && *httpPort == 0) {
 		fmt.Fprintln(os.Stderr, "send: --http must be between 1 and 65535")

@@ -102,6 +102,9 @@ type HttpSecConfig struct {
 	// RateLimitBurst is the token bucket size for RateLimitRPS. 0 derives a
 	// default from RateLimitRPS.
 	RateLimitBurst int
+	// TrustedProxy is the IP of a local reverse proxy (e.g. "127.0.0.1"). Only
+	// when the direct peer matches this IP is X-Forwarded-For honored.
+	TrustedProxy string
 }
 type Sec struct {
 	HTTP HttpSecConfig

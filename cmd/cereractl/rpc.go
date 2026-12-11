@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"time"
 )
+
+var authToken = os.Getenv("CERERA_AUTH_TOKEN")
 
 type rpcRequest struct {
 	JSONRPC string `json:"jsonrpc"`
@@ -40,7 +43,15 @@ func rpcCall(endpoint string, method string, params []any) (json.RawMessage, err
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Post(endpoint, "application/json", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if authToken != "" {
+		req.Header.Set("Authorization", "Bearer "+authToken)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
