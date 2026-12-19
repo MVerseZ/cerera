@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/cerera/core/block"
 	"github.com/cerera/core/chain"
 	"github.com/cerera/core/common"
 	"github.com/cerera/internal/service"
@@ -55,16 +54,6 @@ func ChainMethods(bc *chain.Chain) map[string]service.RPCHandler {
 				return 0, nil
 			}
 			return latest.Header().Height, nil
-		},
-		"updateChain": func(ctx context.Context, params []any) (any, error) {
-			if len(params) < 1 {
-				return nil, fmt.Errorf("block required")
-			}
-			b, ok := params[0].(*block.Block)
-			if !ok || b == nil {
-				return nil, fmt.Errorf("block must be *block.Block")
-			}
-			return nil, bc.UpdateChain(b)
 		},
 	}
 }

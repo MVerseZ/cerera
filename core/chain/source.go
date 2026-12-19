@@ -20,7 +20,7 @@ func InitChainVault(initBLock *block.Block) {
 
 func InitChainVaultWithPath(initBLock *block.Block, chainPath string) {
 	// Open file for writing, create if it doesn't exist
-	f, err := os.OpenFile(chainPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	f, err := os.OpenFile(chainPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0640)
 	if err != nil {
 		panic(err)
 	}

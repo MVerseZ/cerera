@@ -124,32 +124,6 @@ func TestChainServiceParamErrors(t *testing.T) {
 	if _, err := call(t, methods, "getBlockByHash", 42.0); err == nil {
 		t.Fatal("expected error for non-string hash")
 	}
-	if _, err := call(t, methods, "updateChain"); err == nil {
-		t.Fatal("expected error for missing block")
-	}
-	if _, err := call(t, methods, "updateChain", "not-a-block"); err == nil {
-		t.Fatal("expected error for wrong block type")
-	}
-}
-
-func TestChainServiceUpdateChain(t *testing.T) {
-	bc := testChain(t, 2)
-	methods := ChainMethods(bc)
-
-	head := bc.GetLatestBlock()
-	next := rpcTestBlock(3, head.Hash, "rpc-next-3")
-	if _, err := call(t, methods, "updateChain", next); err != nil {
-		t.Fatalf("updateChain: %v", err)
-	}
-	if got := bc.GetLatestBlock().Head.Height; got != 3 {
-		t.Fatalf("height after updateChain = %d, want 3", got)
-	}
-
-	// Wrong prev hash must be rejected by the chain.
-	fork := rpcTestBlock(4, common.BytesToHash([]byte("alien")), "rpc-fork-4")
-	if _, err := call(t, methods, "updateChain", fork); err == nil {
-		t.Fatal("expected error for block with wrong prev hash")
-	}
 }
 
 func TestRegisterChain(t *testing.T) {

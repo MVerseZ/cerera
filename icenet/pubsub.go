@@ -11,6 +11,7 @@ import (
 	"github.com/cerera/core/block"
 	"github.com/cerera/core/common"
 	"github.com/cerera/core/types"
+	"github.com/cerera/internal/validation"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	pb "github.com/libp2p/go-libp2p-pubsub/pb"
 	"github.com/libp2p/go-libp2p/core/host"
@@ -112,11 +113,13 @@ type PubSubManager struct {
 func NewPubSubManager(ctx context.Context, h host.Host) (*PubSubManager, error) {
 	ctx, cancel := context.WithCancel(ctx)
 
-	// Create GossipSub instance
+	// Create GossipSub instance. The message size limit must cover the largest
+	// allowed block (validation.MaxBlockSizeBytes) plus gossip envelope headroom.
 	ps, err := pubsub.NewGossipSub(ctx, h,
 		pubsub.WithPeerExchange(true),
 		pubsub.WithFloodPublish(true),
 		pubsub.WithMessageIdFn(msgIDFn),
+		pubsub.WithMaxMessageSize(validation.MaxBlockSizeBytes+(1<<20)),
 	)
 	if err != nil {
 		cancel()
