@@ -15,7 +15,7 @@ Cerera is a high-performance blockchain platform built in Go, designed for scala
 - **High Performance**: Optimized for high transaction throughput with Prometheus metrics
 - **Secure Transactions**: Post-quantum ML-DSA-44 (FIPS 204) signatures and BIP32/BIP39 HD wallet support
 - **ICENet Protocol**: Custom P2P networking layer built on libp2p with DHT, gossip, and block sync
-- **Pallada VM**: Stack-based virtual machine for smart contract execution (EVM-compatible opcodes)
+- **Pallada VM**: Stack-based virtual machine for smart contract execution (EVM-compatible opcodes; not enabled in the public alpha — see [Pallada VM](#pallada-vm))
 - **Faucet System**: Built-in faucet with rate limiting and security controls
 - **Account Management**: Comprehensive account system with mnemonic restore support
 - **Storage Layer**: Efficient storage with Merkle tries and persistent/in-memory modes
@@ -25,39 +25,54 @@ Cerera is a high-performance blockchain platform built in Go, designed for scala
 ```
 cerera/
 ├── cmd/
+│   ├── accountlen/        # Dev utility: account serialization length checks
 │   ├── cerera/            # Main blockchain node entry point
 │   └── cereractl/         # Command-line management tool
 ├── core/                  # Core blockchain primitives
 │   ├── account/           # Account model
 │   ├── address/           # Address type and helpers
-│   ├── block/             # Block structure, genesis, validation
-│   ├── chain/             # Blockchain management
+│   ├── backup/            # Node data backup/restore (zip-slip safe)
+│   ├── block/             # Block structure, genesis, hash validation
+│   ├── chain/             # Canonical chain storage, indexes, fork handling
 │   ├── common/            # Shared types and math utilities
-│   ├── crypto/            # Cryptographic functions
+│   ├── crypto/            # Cryptographic functions (incl. ML-DSA)
+│   ├── events/            # Node event bus types
+│   ├── params/            # Chain parameters (rewards, faucet limits)
 │   ├── pool/              # Transaction mempool
-│   ├── storage/           # Persistent storage (vault/bitcask)
-│   └── types/             # Core data types (transactions, packets)
+│   ├── ports/             # Internal interfaces
+│   ├── storage/           # Persistent vault state (pogreb-backed)
+│   └── types/             # Core data types (transactions, Merkle trie)
+├── gigea/                 # Consensus engine and sync manager
 ├── icenet/                # ICENet P2P protocol layer
-│   ├── consensus/         # Distributed consensus (voting, state)
+│   ├── consensus/         # BFT voting, validator set, view change
+│   ├── fork/              # Fork detection, orphans, branch comparison
 │   ├── metrics/           # Network-level Prometheus metrics
+│   ├── nat/               # NAT traversal helpers
 │   ├── peers/             # Peer manager
 │   ├── protocol/          # Wire protocol and messages
+│   ├── service/           # Service provider adapter
 │   └── sync/              # Block synchronization
 ├── internal/              # Internal implementation packages
-│   ├── coinbase/          # Coinbase, faucet, and staking logic
-│   ├── consensus/         # Local consensus algorithm
-│   ├── miner/             # PoW mining worker
-│   ├── network/           # HTTP API server
+│   ├── cli/               # Node flag and config parsing
+│   ├── coinbase/          # Coinbase rewards and staking economics
+│   ├── logger/            # Zap-based logging with file rotation
+│   ├── message/           # P2P message types
+│   ├── network/           # HTTP/JSON-RPC/WebSocket server, rate limiting
+│   ├── node/              # Node assembly and lifecycle
 │   ├── observer/          # Event observer/bus
+│   ├── rpc/               # Service handlers (account, chain, pool)
+│   ├── run/               # Node runtime wiring
 │   ├── service/           # Service registry and provider interface
-│   └── validator/         # Transaction and block validation
+│   ├── validation/        # Transaction and block validation rules
+│   └── validator/         # State transition executor, transaction RPC
+├── miner/                 # PoW mining worker and block assembly
 ├── pallada/               # Pallada smart contract VM
 │   └── examples/          # VM usage examples
-├── gigea/                 # Consensus event bus components
 ├── config/                # Node configuration
-├── deployments/           # Docker Compose, Prometheus, Grafana configs
-├── docs/                  # Architecture diagrams
+├── deployments/           # Docker Compose, Prometheus, Grafana, nginx configs
+├── docs/                  # Architecture docs, transaction flow, whitepaper
 ├── grafana/               # Grafana provisioning
+├── scripts/               # CI helper scripts (core import checks)
 └── tests/                 # Integration test scripts (Python)
 ```
 
@@ -73,7 +88,7 @@ cerera/
 
 ```bash
 # Clone the repository
-git clone https://github.com/cerera/cerera.git
+git clone https://github.com/MVerseZ/cerera.git
 cd cerera
 
 # Build the main node
@@ -110,7 +125,7 @@ go build ./cmd/cereractl
 | `-mode` | string | `"server"` | Operation mode: `server`, `client`, or `p2p` |
 | `-http` | int | `8080` | HTTP server port for API endpoints |
 | `-miner` | bool | `true` | Enable/disable block mining |
-| `-mem` | bool | `false` | In-memory storage (`true`) vs disk (`false`); ignored when `--data-dir` is set |
+| `-mem` | bool | `false` | In-memory storage (`true`) vs disk (`false`); with `--data-dir` a persisted `IN_MEM` value is reset to disk unless `-mem` is passed |
 | `-data-dir` | string | `""` | Data directory for `chain.dat`, `vault/`, and `config.json` (also `CERERA_DATA_DIR`) |
 | `-s` | bool | `false` | Enable HTTPS (TLS); overrides `SEC.HTTP.TLS` only when passed explicitly |
 | `-log-level` | string | `"info"` | Log level: `debug`, `info`, `warn`, `error` (also `CERERA_LOG_LEVEL`) |
@@ -149,7 +164,7 @@ Cerera generates configuration automatically on startup. You can also provide a 
     "PRIV": "-----BEGIN PRIVATE KEY-----..."
   },
   "POOL": {
-    "MaxSize": 1024
+    "MaxSize": 65536
   },
   "FAUCET": {
     "Enabled": false,
@@ -331,6 +346,7 @@ Handled by the validator. Transactions are signed locally and queued in the memp
 |--------|--------|---------|-------------|
 | `send` | `[privKey, toHex, amount, gas, msg]` | `txHash` | Sign with PEM private key, enqueue for mining |
 | `get` | `[txHash]` | `{hash, from, to, value, gas, data}` | Look up a confirmed transaction |
+| `getNextNonce` | `[address]` | `int` | Next usable nonce (account nonce plus pending pool transactions) |
 | `stake` | — | `null` | Reserved (not implemented) |
 
 **`send` parameters:**
@@ -339,7 +355,7 @@ Handled by the validator. Transactions are signed locally and queued in the memp
 2. `toHex` — recipient address hex string
 3. `amount` — transfer amount (float, in CER)
 4. `gas` — gas limit (float)
-5. `msg` — optional message string (max 1024 chars)
+5. `msg` — optional message string; its size counts toward the block limits (at most 1024 transactions and 8 MiB of wire size per block)
 
 Nonce is assigned automatically. Minimum gas price comes from `cerera.pool.minGas`.
 
@@ -366,6 +382,7 @@ Mempool inspection and mining helpers.
 | `minGas` | `[]` | `float64` | Minimum gas price |
 | `getPendingTransactions` | `[]` | `[GTransaction, ...]` | All pending txs |
 | `getTransaction` | `[txHash]` | `GTransaction` | Pending tx by hash |
+| `sendRawTransaction` | `[signedTxJson]` | `txHash` | Submit a pre-signed legacy transaction |
 | `getTopN` | `[n]` | `[GTransaction, ...]` | Top-N txs by fee |
 | `getMiningPackage` | `[n]` | `[GTransaction, ...]` | CPFP-aware package for block assembly |
 | `removeFromPool` | `[txHash]` | `bool` | Remove a pending tx |
@@ -400,7 +417,8 @@ cerera.pool.getInfo []
 | `method <name> not found in <service>` | Method name typo or not exposed |
 | `invalid parameters for create` | Wrong number/types of params |
 | `negative gas or value` | Invalid gas or amount |
-| `message too long` | Message exceeds 1024 characters |
+| `parameter type mismatch for send` | Wrong parameter types in `transaction.send` |
+| `invalid signing key` | PEM private key could not be decoded |
 | `faucet signer is not configured` | Node has no `FAUCET.SignerAddress` configured |
 | `faucet cooldown period not expired` | Recipient already received or requested a drop recently |
 
