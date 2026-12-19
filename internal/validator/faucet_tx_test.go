@@ -20,11 +20,30 @@ import (
 
 func newFaucetTestNode(t *testing.T, faucetAddr types.Address, nodeKey *mldsa.PrivateKey) (*CoreValidator, *storage.D5Vault, *chain.Chain, *pool.Pool) {
 	t.Helper()
+	val, vault, bc, p, err := buildFaucetTestNode(faucetAddr, nodeKey, nil)
+	if err != nil {
+		t.Fatalf("build faucet test node: %v", err)
+	}
+	t.Cleanup(p.Stop)
+	return val, vault, bc, p
+}
+
+func newFaucetTestNodeWithConfig(t *testing.T, faucetAddr types.Address, nodeKey *mldsa.PrivateKey, mutate func(*config.Config)) (*CoreValidator, *storage.D5Vault, *chain.Chain, *pool.Pool) {
+	t.Helper()
+	val, vault, bc, p, err := buildFaucetTestNode(faucetAddr, nodeKey, mutate)
+	if err != nil {
+		t.Fatalf("build faucet test node: %v", err)
+	}
+	t.Cleanup(p.Stop)
+	return val, vault, bc, p
+}
+
+func buildFaucetTestNode(faucetAddr types.Address, nodeKey *mldsa.PrivateKey, mutate func(*config.Config)) (*CoreValidator, *storage.D5Vault, *chain.Chain, *pool.Pool, error) {
 	if nodeKey == nil {
 		var err error
 		nodeKey, err = types.GenerateAccount()
 		if err != nil {
-			t.Fatalf("GenerateAccount: %v", err)
+			return nil, nil, nil, nil, err
 		}
 	}
 	cfg := &config.Config{
@@ -36,38 +55,39 @@ func newFaucetTestNode(t *testing.T, faucetAddr types.Address, nodeKey *mldsa.Pr
 			PRIV: types.EncodePrivateKeyToToString(nodeKey),
 		},
 	}
+	if mutate != nil {
+		mutate(cfg)
+	}
 
 	vaultIface, err := storage.NewD5Vault(context.Background(), cfg)
 	if err != nil {
-		t.Fatalf("NewD5Vault: %v", err)
+		return nil, nil, nil, nil, err
 	}
 	vault := vaultIface.(*storage.D5Vault)
 	vault.SaveBaseline()
 
 	bc, err := chain.Mold(cfg)
 	if err != nil {
-		t.Fatalf("Mold: %v", err)
+		return nil, nil, nil, nil, err
 	}
 
 	valIface, err := NewValidator(context.Background(), *cfg, vault, storage.NewTxTable())
 	if err != nil {
-		t.Fatalf("NewValidator: %v", err)
+		return nil, nil, nil, nil, err
 	}
 	val := valIface.(*CoreValidator)
 	val.SetChain(bc)
 
 	mempool, err := pool.InitPool(64)
 	if err != nil {
-		t.Fatalf("InitPool: %v", err)
+		return nil, nil, nil, nil, err
 	}
 	p := mempool.(*pool.Pool)
 	val.SetPool(p)
 	p.SetTxValidator(func(tx *types.GTransaction) bool {
 		return val.ValidateRawTransaction(*tx)
 	})
-	t.Cleanup(p.Stop)
-
-	return val, vault, bc, p
+	return val, vault, bc, p, nil
 }
 
 func buildBlockWithTxs(t *testing.T, bc *chain.Chain, miner types.Address, gasUsed uint64, txs ...types.GTransaction) *block.Block {

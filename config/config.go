@@ -68,6 +68,13 @@ type FaucetConfig struct {
 	// SignerAddress is the hex address authorized to sign on-chain faucet mint
 	// transactions. Only the node holding this key serves the faucet RPC.
 	SignerAddress string
+	// KeyPath is the optional path to a dedicated PEM private key used to sign
+	// faucet mint transactions, so any node can serve the faucet without its
+	// identity key doubling as the faucet signer. The key address must equal
+	// SignerAddress. Empty keeps the legacy behavior: the node identity key
+	// signs mints on the node whose address equals SignerAddress. Can be set
+	// via the FAUCET_KEY_PATH environment variable.
+	KeyPath string
 }
 
 // IsEnabled reports whether the faucet RPC is enabled. A nil config or a nil
@@ -258,6 +265,18 @@ func defaultSeedNodesFromEnv() []string {
 	return []string{}
 }
 
+// applyFaucetKeyFromEnv overrides the dedicated faucet key path from the
+// FAUCET_KEY_PATH environment variable.
+func applyFaucetKeyFromEnv(cfg *Config) {
+	if cfg == nil {
+		return
+	}
+	if envKeyPath := os.Getenv("FAUCET_KEY_PATH"); envKeyPath != "" {
+		cfg.FAUCET.KeyPath = envKeyPath
+		fmt.Printf("[CONFIG] Using faucet key path from environment: %s\n", envKeyPath)
+	}
+}
+
 // applyFaucetParams pushes configured faucet limits into core params so the
 // vault enforces them; zero values keep the built-in defaults.
 func (cfg *Config) applyFaucetParams() {
@@ -278,6 +297,7 @@ func OpenConfig(configPath string) (*Config, error) {
 	}
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
 		cfg := newDefaultConfig(defaultSeedNodesFromEnv())
+		applyFaucetKeyFromEnv(cfg)
 		cfg.applyFaucetParams()
 		if err := cfg.writeToFile(configPath); err != nil {
 			return nil, err
@@ -302,6 +322,10 @@ func OpenConfig(configPath string) (*Config, error) {
 		return nil, fmt.Errorf("config chain ID %d does not match public alpha chain ID %d (remove or update %s)", cfg.Chain.ChainID, ChainIDFixed, configPath)
 	}
 	cfg.applyFaucetParams()
+	applyFaucetKeyFromEnv(cfg)
+	if cfg.FAUCET.KeyPath != "" && os.Getenv("FAUCET_KEY_PATH") != "" {
+		_ = cfg.WriteConfigToFile()
+	}
 	applySeedNodesFromEnv(cfg)
 	return cfg, nil
 }

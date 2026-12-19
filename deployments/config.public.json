@@ -33,7 +33,8 @@
     "MinAmount": 1,
     "MaxAmount": 1000,
     "CooldownHours": 1,
-    "SignerAddress": ""
+    "SignerAddress": "",
+    "KeyPath": ""
   },
   "SEC": {
     "HTTP": {

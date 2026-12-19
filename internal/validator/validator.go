@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
 	"sync"
 
 	"github.com/cerera/config"
@@ -123,6 +124,7 @@ type CoreValidator struct {
 	vault           *storage.D5Vault
 	txTable         *storage.TxTable
 	faucetAddress   types.Address
+	faucetKey       *mldsa.PrivateKey
 	lastAppliedHead common.Hash
 
 	blockVal *validation.BlockValidator
@@ -149,6 +151,25 @@ func NewValidator(ctx context.Context, cfg config.Config, vault *storage.D5Vault
 	if cfg.FAUCET.SignerAddress != "" {
 		faucetAddress = types.HexToAddress(cfg.FAUCET.SignerAddress)
 	}
+	var faucetKey *mldsa.PrivateKey
+	if cfg.FAUCET.KeyPath != "" {
+		if faucetAddress.IsEmpty() {
+			return nil, errors.New("FAUCET.KeyPath requires FAUCET.SignerAddress")
+		}
+		raw, err := os.ReadFile(cfg.FAUCET.KeyPath)
+		if err != nil {
+			return nil, fmt.Errorf("read faucet key %s: %w", cfg.FAUCET.KeyPath, err)
+		}
+		key, err := crypto.DecodePrivKey(string(raw))
+		if err != nil {
+			return nil, fmt.Errorf("decode faucet key %s: %w", cfg.FAUCET.KeyPath, err)
+		}
+		if keyAddr := types.PubkeyToAddress(key.PublicKey()); keyAddr != faucetAddress {
+			return nil, fmt.Errorf("faucet key %s address %s does not match FAUCET.SignerAddress %s",
+				cfg.FAUCET.KeyPath, keyAddr.Hex(), faucetAddress.Hex())
+		}
+		faucetKey = key
+	}
 	v := &CoreValidator{
 		signatureKey:   p,
 		signer:         types.NewSimpleSigner(big.NewInt(int64(cfg.Chain.ChainID))),
@@ -159,6 +180,7 @@ func NewValidator(ctx context.Context, cfg config.Config, vault *storage.D5Vault
 		vault:          vault,
 		txTable:        txTable,
 		faucetAddress:  faucetAddress,
+		faucetKey:      faucetKey,
 	}
 	v.SetUp(big.NewInt(int64(cfg.Chain.ChainID)))
 	v.initBlockValidator()
@@ -239,7 +261,7 @@ func (v *CoreValidator) SubmitFaucetMint(to types.Address, amount *big.Int) (com
 	if to.IsEmpty() {
 		return common.Hash{}, errors.New("recipient address required")
 	}
-	if v.currentAddress != v.faucetAddress || v.signatureKey == nil {
+	if v.faucetKey == nil && (v.currentAddress != v.faucetAddress || v.signatureKey == nil) {
 		return common.Hash{}, fmt.Errorf("this node does not hold the faucet signer key %s", v.faucetAddress.Hex())
 	}
 	if amount == nil || amount.Sign() <= 0 || amount.Cmp(params.MinFaucetAmount) < 0 || amount.Cmp(params.MaxFaucetAmount) > 0 {
@@ -272,7 +294,11 @@ func (v *CoreValidator) SubmitFaucetMint(to types.Address, amount *big.Int) (com
 		}
 	}
 
-	tx, err := types.SignTx(types.NewFaucetTransaction(nonce, to, amount), v.signer, v.signatureKey)
+	signKey := v.signatureKey
+	if v.faucetKey != nil {
+		signKey = v.faucetKey
+	}
+	tx, err := types.SignTx(types.NewFaucetTransaction(nonce, to, amount), v.signer, signKey)
 	if err != nil {
 		return common.Hash{}, fmt.Errorf("sign faucet tx: %w", err)
 	}

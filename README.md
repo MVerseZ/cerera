@@ -197,6 +197,7 @@ Cerera generates configuration automatically on startup. You can also provide a 
 Cerera includes a built-in faucet for testing and development. Faucet drops are **on-chain transactions** (`FaucetTxType`): the faucet node signs a mint transaction, gossips it through the mempool, and miners include it in a block. Balances are credited only when the block is applied, so all nodes and replays converge to the same state root.
 
 - **Signer**: `FAUCET.SignerAddress` must be set to the hex address of the key held by the designated faucet node (use a dedicated key, distinct from the node identity key). **All nodes in the network must use the same `FAUCET.SignerAddress`** in `config.json` so they can validate faucet mint transactions in blocks.
+- **Dedicated key**: set `FAUCET.KeyPath` (or the `FAUCET_KEY_PATH` environment variable) to a PEM file holding the faucet private key, so the faucet node signs mints with a key separate from its identity key. The node refuses to start if the key address does not equal `FAUCET.SignerAddress`. Without `KeyPath`, the faucet node signs with its identity key (legacy behavior). Keep the key file at permissions `0600`.
 - **Public nodes**: set `"FAUCET": {"Enabled": false, "SignerAddress": "<faucet-address>"}` in `config.json` on regular/public nodes — only the faucet node serves `cerera.account.faucet`.
 - **Rate Limiting**: Maximum 1 request per hour per recipient address (also rejects requests already pending in the mempool).
 - **Amount Limits**: 1–1000 tokens per request (at most 32 faucet transactions per block).

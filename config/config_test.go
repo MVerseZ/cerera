@@ -338,3 +338,24 @@ func TestOpenConfigValidatesChainID(t *testing.T) {
 		t.Fatalf("normalized chain ID = %d, want %d", cfg.Chain.ChainID, ChainIDFixed)
 	}
 }
+
+func TestOpenConfigFaucetKeyPathEnv(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ConfigFileName)
+	t.Setenv("FAUCET_KEY_PATH", "/etc/cerera/faucet.pem")
+
+	cfg, err := OpenConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.FAUCET.KeyPath != "/etc/cerera/faucet.pem" {
+		t.Fatalf("faucet key path = %q, want env value", cfg.FAUCET.KeyPath)
+	}
+	loaded, err := ReadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.FAUCET.KeyPath != "/etc/cerera/faucet.pem" {
+		t.Fatalf("persisted faucet key path = %q, want env value", loaded.FAUCET.KeyPath)
+	}
+}
