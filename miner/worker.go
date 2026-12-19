@@ -253,8 +253,10 @@ func (w *Worker) createNewBlock(data *Task) *block.Block {
 	// Добавляем отобранные транзакции в блок
 	newBlock.Transactions = selectedTxs
 
-	// Добавляем coinbase транзакцию (она не учитывается в GasUsed)
-	coinbaaseTransaction := coinbase.CreateCoinBaseTransation(lastHeader.Nonce, data.id, uint64(lastHeader.Height))
+	// Добавляем coinbase транзакцию (она не учитывается в GasUsed). Награда
+	// считается по высоте НОВОГО блока: валидация требует
+	// tx.Value == BlockReward(head.Height) (internal/validation/tx.go).
+	coinbaaseTransaction := coinbase.CreateCoinBaseTransation(lastHeader.Nonce, data.id, uint64(newHeader.Height))
 	newBlock.Transactions = append(newBlock.Transactions, coinbaaseTransaction)
 
 	// Устанавливаем использованный газ (только для обычных транзакций, без coinbase и faucet)
