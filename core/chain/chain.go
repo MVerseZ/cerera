@@ -166,6 +166,13 @@ type Chain struct {
 	data []*block.Block
 	t    *trie.MerkleTree
 
+	// lookup indexes over canonical data; updated on append, rebuilt on reorg
+	byHeight map[int]*block.Block
+	byIndex  map[uint64]*block.Block
+	byHash   map[common.Hash]*block.Block
+
+	totalDifficulty *big.Int
+
 	// tickers
 	maintainTicker *time.Ticker
 	DataChannel    chan []byte
@@ -189,6 +196,34 @@ type Chain struct {
 	stopOnce sync.Once
 
 	events events.Publisher
+}
+
+// rebuildIndexesLocked rebuilds the lookup indexes from bc.data.
+// Caller must hold bc.mu (write) or have exclusive access during construction.
+func (bc *Chain) rebuildIndexesLocked() {
+	bc.byHeight = make(map[int]*block.Block, len(bc.data))
+	bc.byIndex = make(map[uint64]*block.Block, len(bc.data))
+	bc.byHash = make(map[common.Hash]*block.Block, len(bc.data))
+	for _, b := range bc.data {
+		if b == nil || b.Head == nil {
+			continue
+		}
+		bc.byHeight[b.Head.Height] = b
+		bc.byIndex[b.Head.Index] = b
+		bc.byHash[b.Hash] = b
+	}
+}
+
+// stampConfirmationsLocked refreshes the local Confirmations metadata derived
+// from the current head height. Caller must hold bc.mu (write).
+func (bc *Chain) stampConfirmationsLocked(b *block.Block) {
+	if b == nil || b.Head == nil || bc.currentBlock == nil || bc.currentBlock.Head == nil {
+		return
+	}
+	b.Confirmations = bc.currentBlock.Head.Height - b.Head.Height
+	if b.Confirmations < 0 {
+		b.Confirmations = 0
+	}
 }
 
 // SetEventPublisher wires the node event bus for chain lifecycle notifications.
@@ -235,18 +270,22 @@ func Mold(cfg *config.Config) (*Chain, error) {
 	initialTotalSize := calculateInitialTotalSize(dataBlocks)
 
 	chain := &Chain{
-		autoGen:        cfg.AUTOGEN,
-		chainId:        cfg.Chain.ChainID,
-		chainWork:      chainWorkValue,
-		currentBlock:   currentBlock,
-		maintainTicker: time.NewTicker(time.Duration(5 * time.Minute)),
-		info:           stats,
-		data:           dataBlocks,
-		currentAddress: cfg.NetCfg.ADDR,
-		t:              t,
-		DataChannel:    make(chan []byte),
-		OutBoundEvents: make(chan []byte),
-		Size:           chainSize,
+		autoGen:         cfg.AUTOGEN,
+		chainId:         cfg.Chain.ChainID,
+		chainWork:       chainWorkValue,
+		currentBlock:    currentBlock,
+		maintainTicker:  time.NewTicker(time.Duration(5 * time.Minute)),
+		info:            stats,
+		data:            dataBlocks,
+		currentAddress:  cfg.NetCfg.ADDR,
+		t:               t,
+		byHeight:        make(map[int]*block.Block),
+		byIndex:         make(map[uint64]*block.Block),
+		byHash:          make(map[common.Hash]*block.Block),
+		totalDifficulty: TotalDifficultyForBlocks(dataBlocks),
+		DataChannel:     make(chan []byte),
+		OutBoundEvents:  make(chan []byte),
+		Size:            chainSize,
 		Difficulty:     chainDifficulty,
 		stats:          blockTimeStatsFromChain(dataBlocks),
 		metrics:        metrics,
@@ -257,6 +296,7 @@ func Mold(cfg *config.Config) (*Chain, error) {
 	}
 
 	chain.info.Size = int64(initialTotalSize)
+	chain.rebuildIndexesLocked()
 	go chain.Start()
 
 	chain.info.AvgTime = chain.stats.avgTime
@@ -456,15 +496,12 @@ func (bc *Chain) GetBlock(blockHash common.Hash) *block.Block {
 		return nil
 	}
 
-	bc.mu.RLock()
-	defer bc.mu.RUnlock()
+	bc.mu.Lock()
+	defer bc.mu.Unlock()
 
-	for _, b := range bc.data {
-		if b != nil && b.GetHash().Compare(blockHash) == 0 {
-			return b
-		}
-	}
-	return nil
+	b := bc.byHash[blockHash]
+	bc.stampConfirmationsLocked(b)
+	return b
 }
 
 func (bc *Chain) GetBlockByNumber(number int) *block.Block {
@@ -472,15 +509,12 @@ func (bc *Chain) GetBlockByNumber(number int) *block.Block {
 		return nil
 	}
 
-	bc.mu.RLock()
-	defer bc.mu.RUnlock()
+	bc.mu.Lock()
+	defer bc.mu.Unlock()
 
-	for _, b := range bc.data {
-		if b != nil && b.Header() != nil && b.Header().Index == uint64(number) {
-			return b
-		}
-	}
-	return nil
+	b := bc.byIndex[uint64(number)]
+	bc.stampConfirmationsLocked(b)
+	return b
 }
 
 func (bc *Chain) GetBlockHash(number int) common.Hash {
@@ -491,10 +525,8 @@ func (bc *Chain) GetBlockHash(number int) common.Hash {
 	bc.mu.RLock()
 	defer bc.mu.RUnlock()
 
-	for _, b := range bc.data {
-		if b != nil && b.Header() != nil && b.Header().Index == uint64(number) {
-			return b.GetHash()
-		}
+	if b := bc.byIndex[uint64(number)]; b != nil {
+		return b.GetHash()
 	}
 	return common.EmptyHash()
 }
@@ -649,15 +681,15 @@ func (bc *Chain) UpdateChain(newBlock *block.Block) error {
 	}
 	bc.stats.lastBlockTime = newTs
 
-	for _, v := range bc.data {
-		if v != nil {
-			v.Confirmations += 1
-		}
-	}
-	// Confirmations is local chain metadata, never trusted from the wire.
+	// Confirmations is local chain metadata derived from the head height and
+	// stamped lazily by the block-returning getters.
 	newBlock.Confirmations = 0
 
 	bc.data = append(bc.data, newBlock)
+	bc.byHeight[height] = newBlock
+	bc.byIndex[newBlock.Head.Index] = newBlock
+	bc.byHash[newBlock.Hash] = newBlock
+	bc.totalDifficulty.Add(bc.totalDifficulty, BlockDifficulty(newBlock))
 	bc.currentBlock = newBlock
 
 	bc.info.Latest = newBlock.GetHash()

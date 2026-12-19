@@ -41,7 +41,7 @@ func TotalDifficultyForBlocks(blocks []*block.Block) *big.Int {
 func (bc *Chain) TotalDifficulty() *big.Int {
 	bc.mu.RLock()
 	defer bc.mu.RUnlock()
-	return TotalDifficultyForBlocks(bc.data)
+	return new(big.Int).Set(bc.totalDifficulty)
 }
 
 // TotalDifficultyOf returns cumulative difficulty up to and including block hash.
@@ -75,19 +75,21 @@ func (bc *Chain) GetBlockByHeight(height int) *block.Block {
 	if height < 0 {
 		return nil
 	}
-	bc.mu.RLock()
-	defer bc.mu.RUnlock()
-	for _, b := range bc.data {
-		if b != nil && b.Head != nil && b.Head.Height == height {
-			return b
-		}
-	}
-	return nil
+	bc.mu.Lock()
+	defer bc.mu.Unlock()
+	b := bc.byHeight[height]
+	bc.stampConfirmationsLocked(b)
+	return b
 }
 
 // GetBlockHashAtHeight returns the hash of the canonical block at height.
 func (bc *Chain) GetBlockHashAtHeight(height int) common.Hash {
-	if b := bc.GetBlockByHeight(height); b != nil {
+	if height < 0 {
+		return common.EmptyHash()
+	}
+	bc.mu.RLock()
+	defer bc.mu.RUnlock()
+	if b := bc.byHeight[height]; b != nil {
 		return b.Hash
 	}
 	return common.EmptyHash()
@@ -386,6 +388,7 @@ func (bc *Chain) Reorg(newCanonical []*block.Block) error {
 			b.Confirmations = len(bc.data) - 1 - i
 		}
 	}
+	bc.rebuildIndexesLocked()
 	bc.recalcInfoLocked()
 	bc.mu.Unlock()
 
@@ -452,6 +455,7 @@ func (bc *Chain) recalcInfoLocked() {
 	bc.info.Size = size
 	bc.info.Txs = txs
 	bc.info.Gas = gas
+	bc.totalDifficulty = TotalDifficultyForBlocks(bc.data)
 	bc.recalcBlockTimeStatsLocked()
 	if bc.metrics != nil && head.Head != nil {
 		bc.metrics.height.Set(float64(head.Head.Height))
