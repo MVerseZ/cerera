@@ -96,7 +96,7 @@ type Validator interface {
 	Signer() types.Signer
 	SignRawTransactionWithKey(tx *types.GTransaction, kStr string) error
 	Status() byte
-	ValidateRawTransaction(tx types.GTransaction) bool
+	ValidateRawTransaction(tx *types.GTransaction) bool
 	ValidateBlockContent(b *block.Block) error
 	ValidateBlockPoW(b *block.Block) bool
 	ComputeBlockStateRoot(b *block.Block) (common.Hash, error)
@@ -523,7 +523,7 @@ func (v *CoreValidator) UpdateTxTree(tx *types.GTransaction, bIndex int) {
 	}
 }
 
-func (v *CoreValidator) ValidateRawTransaction(tx types.GTransaction) bool {
+func (v *CoreValidator) ValidateRawTransaction(tx *types.GTransaction) bool {
 	if err := validation.ValidateMempoolTx(v.signer, tx, v.vault, v.txTable, v.faucetAddress); err != nil {
 		valTxRejected.Inc()
 		vlogger.Debugw("mempool tx rejected", "hash", tx.Hash(), "err", err)

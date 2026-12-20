@@ -121,7 +121,7 @@ func New(cfg *config.Config, ctx context.Context, mode, port string, httpPort in
 	}
 
 	mempool.SetTxValidator(func(tx *types.GTransaction) bool {
-		return validatorInst.ValidateRawTransaction(*tx)
+		return validatorInst.ValidateRawTransaction(tx)
 	})
 
 	minerInstance, err := miner.Init(ctx, cfg)

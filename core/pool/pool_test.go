@@ -4,6 +4,7 @@ import (
 	"math/big"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cerera/core/address"
 	"github.com/cerera/core/common"
@@ -413,4 +414,79 @@ func TestTxAcceptedEvent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tx.Hash(), hash)
 	assert.True(t, gotTx, "expected TxAccepted event")
+}
+
+// TestPerAccountLimit verifies a single sender cannot hold more than
+// MaxTxPerAccount transactions in the pool.
+func TestPerAccountLimit(t *testing.T) {
+	tPool, err := InitPool(1024)
+	require.NoError(t, err)
+	p := tPool.(*Pool)
+
+	sender := types.HexToAddress("0x1000")
+	newTx := func(nonce uint64, data byte) *types.GTransaction {
+		tx := types.NewTransaction(nonce, sender, big.NewInt(1), 21000, big.NewInt(1), []byte{data})
+		tx.SetFrom(sender)
+		return tx
+	}
+
+	var firstHash common.Hash
+	for i := 0; i < MaxTxPerAccount; i++ {
+		tx := newTx(uint64(i+1), byte(i))
+		if i == 0 {
+			firstHash = tx.Hash()
+		}
+		require.NoError(t, p.AddRawTransaction(tx))
+	}
+	assert.Equal(t, MaxTxPerAccount, p.perAddr[sender])
+
+	// The next transaction from the same sender is rejected.
+	over := newTx(MaxTxPerAccount+1, 0xff)
+	err = p.AddRawTransaction(over)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "too many transactions from this sender")
+
+	// A different sender is still admitted.
+	other := types.HexToAddress("0x2000")
+	otherTx := types.NewTransaction(1, other, big.NewInt(1), 21000, big.NewInt(1), []byte{0x1})
+	otherTx.SetFrom(other)
+	require.NoError(t, p.AddRawTransaction(otherTx))
+
+	// Removing a transaction frees the slot for the sender.
+	require.NoError(t, p.RemoveFromPool(firstHash))
+	assert.Equal(t, MaxTxPerAccount-1, p.perAddr[sender])
+	require.NoError(t, p.AddRawTransaction(over))
+	assert.Equal(t, MaxTxPerAccount, p.perAddr[sender])
+}
+
+// TestEvictExpired verifies the TTL sweep drops stale transactions, cleans
+// per-account accounting, and keeps fresh transactions.
+func TestEvictExpired(t *testing.T) {
+	tPool, err := InitPool(64)
+	require.NoError(t, err)
+	p := tPool.(*Pool)
+
+	sender := types.HexToAddress("0x3000")
+	stale := types.NewTransaction(1, sender, big.NewInt(1), 21000, big.NewInt(1), []byte{0x1})
+	stale.SetFrom(sender)
+	fresh := types.NewTransaction(2, sender, big.NewInt(1), 21000, big.NewInt(1), []byte{0x2})
+	fresh.SetFrom(sender)
+	require.NoError(t, p.AddRawTransaction(stale))
+	require.NoError(t, p.AddRawTransaction(fresh))
+
+	// Age the stale entry and make the sweep eligible.
+	p.mu.Lock()
+	p.heapItems[stale.Hash()].addedAt = time.Now().Add(-txTTL - time.Minute)
+	p.lastSweep = time.Now().Add(-sweepInterval - time.Second)
+	p.mu.Unlock()
+
+	p.evictExpired()
+
+	assert.Nil(t, p.GetTransaction(stale.Hash()), "stale transaction must be evicted")
+	assert.NotNil(t, p.GetTransaction(fresh.Hash()), "fresh transaction must stay")
+	assert.Equal(t, 1, p.perAddr[sender])
+
+	// The sweep is not eligible again yet — nothing changes.
+	p.evictExpired()
+	assert.NotNil(t, p.GetTransaction(fresh.Hash()))
 }

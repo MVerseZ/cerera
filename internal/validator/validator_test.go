@@ -276,7 +276,7 @@ func TestValidateRawTransaction(t *testing.T) {
 		[]byte("test"),
 	)
 
-	result := validator.ValidateRawTransaction(*tx)
+	result := validator.ValidateRawTransaction(tx)
 	assert.False(t, result, "unsigned transaction should be rejected")
 }
 

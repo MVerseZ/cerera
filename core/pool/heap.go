@@ -2,6 +2,7 @@ package pool
 
 import (
 	"math/big"
+	"time"
 
 	"github.com/cerera/core/types"
 )
@@ -14,9 +15,11 @@ import (
 //   - idx: current position in the TxHeap slice, kept up-to-date by Swap.
 //     Enables heap.Remove / heap.Fix in O(log n) without a full rebuild.
 type txHeapItem struct {
-	tx  *types.GTransaction
-	fee *big.Int // immutable while in heap; replaced atomically on UpdateTx
-	idx int      // current index; -1 when not in any heap
+	tx      *types.GTransaction
+	fee     *big.Int      // immutable while in heap; replaced atomically on UpdateTx
+	idx     int           // current index; -1 when not in any heap
+	addedAt time.Time     // insertion time; drives TTL eviction
+	from    types.Address // recovered sender; drives per-account accounting
 }
 
 // TxHeap is a max-heap of txHeapItem pointers ordered by total fee descending.

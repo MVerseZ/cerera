@@ -12,6 +12,10 @@ const (
 	ChainHeadUpdated
 	TxAccepted
 	AccountCreated
+	// TxEvicted reports a transaction removed from the pool by the eviction
+	// sweep (TTL expiry). Appended at the end so existing numeric values stay
+	// stable.
+	TxEvicted
 )
 
 type HeadSource uint8

@@ -8,8 +8,15 @@ import (
 
 	"github.com/cerera/core/block"
 	"github.com/cerera/core/types"
+	"github.com/cerera/internal/logger"
 	"github.com/prometheus/client_golang/prometheus"
 )
+
+var consensusLogger = logger.Named("gigea")
+
+// chainChanCapacity bounds buffered blocks between the engine funnel and the
+// consensus consumer so producers never block on a slow or absent receiver.
+const chainChanCapacity = 8
 
 type Voter struct {
 	V uint64
@@ -116,7 +123,7 @@ func init() {
 func Init(ctx context.Context, lAddr types.Address) error {
 	C = Consensus{
 		Nonce:  1337,
-		Chain:  make(chan *block.Block),
+		Chain:  make(chan *block.Block, chainChanCapacity),
 		Voters: make([]types.Address, 0),
 		Nodes:  make(map[string]*NodeInfo),
 		term:   0,
@@ -149,19 +156,28 @@ func SetStatus(s int) {
 	SetConsensusStatus(s)
 }
 
-func (c *Consensus) Notify(b *block.Block) { // TODO may be better solution for delegate
+// Notify forwards a block to the consensus chain channel when this node leads
+// block production (Leader or Miner). The send never holds the consensus lock
+// and never blocks: when the buffer is full the block is dropped with a
+// warning instead of stalling the caller.
+func (c *Consensus) Notify(b *block.Block) {
 	mu.RLock()
-	status := c.Status
 	state := G.state
+	ch := c.Chain
 	mu.RUnlock()
 
-	fmt.Printf("Consensus status:\r\n\t%d, %s\r\n", status, state.String())
-	if state == Leader || state == Miner {
-		mu.RLock()
-		C.Chain <- b
-		mu.RUnlock()
+	if state != Leader && state != Miner || ch == nil {
+		return
 	}
-	// net.CereraNode.Alarm(b.ToBytes())
+	select {
+	case ch <- b:
+	default:
+		height := 0
+		if b != nil && b.Head != nil {
+			height = b.Head.Height
+		}
+		consensusLogger.Warnw("Consensus block channel full, dropping block", "height", height)
+	}
 }
 
 // Safe methods for accessing global variables

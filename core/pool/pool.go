@@ -39,6 +39,10 @@ var (
 		Name: "pool_tx_rejected_total",
 		Help: "Total number of transactions rejected (low gas or pool full)",
 	})
+	poolTxEvictedTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "pool_tx_evicted_total",
+		Help: "Total number of transactions evicted by the TTL sweep",
+	})
 	poolMaxSize = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "pool_max_size",
 		Help: "Maximum size of the pool",
@@ -57,10 +61,24 @@ func init() {
 		poolTxAddedTotal,
 		poolTxRemovedTotal,
 		poolTxRejectedTotal,
+		poolTxEvictedTotal,
 		poolMaxSize,
 		poolGetPendingDurationSeconds,
 	)
 }
+
+const (
+	// MaxTxPerAccount caps how many transactions a single sender may hold in
+	// the pool at once, so one account cannot crowd out the whole network.
+	MaxTxPerAccount = 64
+
+	// txTTL bounds how long an unconfirmed transaction may sit in the pool
+	// before the sweep evicts it; senders must resubmit afterwards.
+	txTTL = 30 * time.Minute
+
+	// sweepInterval is the minimum cadence of the eviction sweep.
+	sweepInterval = time.Minute
+)
 
 type MemPoolInfo struct {
 	Size             int     // current tx count
@@ -82,6 +100,8 @@ type Pool struct {
 	txHeap    TxHeap
 	heapItems map[common.Hash]*txHeapItem // O(1) lookup by hash → heap slot
 	graph     *TxGraph                    // CPFP dependency graph
+	perAddr   map[types.Address]int       // tx count per sender for the per-account cap
+	lastSweep time.Time                   // last TTL eviction sweep
 
 	maintainTicker *time.Ticker
 	stopCh         chan struct{}
@@ -145,6 +165,14 @@ func (p *Pool) publishTxAccepted(tx *types.GTransaction) {
 	_ = pub.Publish(events.Event{Kind: events.TxAccepted, Tx: tx})
 }
 
+func (p *Pool) publishTxEvicted(tx *types.GTransaction) {
+	pub := p.events
+	if pub == nil || tx == nil {
+		return
+	}
+	_ = pub.Publish(events.Event{Kind: events.TxEvicted, Tx: tx})
+}
+
 // SetTxValidator sets optional admission validation (must return true to accept).
 func (p *Pool) SetTxValidator(fn func(*types.GTransaction) bool) {
 	p.mu.Lock()
@@ -166,6 +194,8 @@ func InitPool(maxSize int) (TxPool, error) {
 		txHeap:         make(TxHeap, 0, maxSize),
 		heapItems:      make(map[common.Hash]*txHeapItem, maxSize),
 		graph:          NewTxGraph(),
+		perAddr:        make(map[types.Address]int),
+		lastSweep:      time.Now(),
 		maintainTicker: time.NewTicker(1500 * time.Millisecond),
 		maxSize:        maxSize,
 		stopCh:         make(chan struct{}),
@@ -204,7 +234,8 @@ func (p *Pool) Stop() {
 }
 
 // AddRawTransaction validates and adds a transaction to the pool.
-// Returns an error if the transaction is rejected (duplicate, low gas, or pool full).
+// Returns an error if the transaction is rejected (duplicate, low gas, pool
+// full, or the sender already holds MaxTxPerAccount transactions).
 func (p *Pool) AddRawTransaction(tx *types.GTransaction) error {
 	p.mu.Lock()
 
@@ -232,6 +263,15 @@ func (p *Pool) AddRawTransaction(tx *types.GTransaction) error {
 		}
 	}
 
+	sender := tx.From()
+	if sender != (types.Address{}) {
+		if p.perAddr[sender] >= MaxTxPerAccount {
+			poolTxRejectedTotal.Inc()
+			p.mu.Unlock()
+			return errors.New("too many transactions from this sender")
+		}
+	}
+
 	if len(p.memPool) >= p.maxSize {
 		poolTxRejectedTotal.Inc()
 		p.mu.Unlock()
@@ -243,11 +283,14 @@ func (p *Pool) AddRawTransaction(tx *types.GTransaction) error {
 		return errors.New("gas too low")
 	}
 
-	item := &txHeapItem{tx: tx, fee: tx.Cost()}
+	item := &txHeapItem{tx: tx, fee: tx.Cost(), addedAt: time.Now(), from: sender}
 	p.memPool[tx.Hash()] = tx
 	p.heapItems[tx.Hash()] = item
 	heap.Push(&p.txHeap, item)
 	p.graph.AddTx(tx) // wire CPFP dependency links (acquires graph.mu inside)
+	if sender != (types.Address{}) {
+		p.perAddr[sender]++
+	}
 	poolTxAddedTotal.Inc()
 	p.calcInfo()
 	p.mu.Unlock()
@@ -265,6 +308,7 @@ func (p *Pool) Clear() {
 	p.txHeap = make(TxHeap, 0, p.maxSize)
 	p.heapItems = make(map[common.Hash]*txHeapItem, p.maxSize)
 	p.graph = NewTxGraph()
+	p.perAddr = make(map[types.Address]int)
 	p.calcInfo()
 }
 
@@ -426,14 +470,50 @@ func (p *Pool) GetTransaction(transactionHash common.Hash) *types.GTransaction {
 }
 
 // PoolServiceLoop runs the pool maintenance ticker until Stop is called.
+// On each tick it runs the TTL eviction sweep when sweepInterval has elapsed.
 func (p *Pool) PoolServiceLoop() {
 	for {
 		select {
 		case <-p.maintainTicker.C:
-			// maintenance hook: eviction, repricing, etc.
+			if time.Since(p.lastSweep) >= sweepInterval {
+				p.evictExpired()
+			}
 		case <-p.stopCh:
 			return
 		}
+	}
+}
+
+// evictExpired removes transactions older than txTTL. Stale transactions are
+// dropped so senders resubmit with an up-to-date nonce instead of pinning pool
+// slots forever.
+func (p *Pool) evictExpired() {
+	now := time.Now()
+	var expired []common.Hash
+
+	p.mu.Lock()
+	if now.Sub(p.lastSweep) < sweepInterval {
+		p.mu.Unlock()
+		return
+	}
+	p.lastSweep = now
+	for hash, item := range p.heapItems {
+		if now.Sub(item.addedAt) >= txTTL {
+			expired = append(expired, hash)
+		}
+	}
+	p.mu.Unlock()
+
+	for _, hash := range expired {
+		if tx := p.GetTransaction(hash); tx != nil {
+			if err := p.RemoveFromPool(hash); err == nil {
+				poolTxEvictedTotal.Inc()
+				p.publishTxEvicted(tx)
+			}
+		}
+	}
+	if len(expired) > 0 {
+		pLogger.Debugw("Evicted stale transactions", "count", len(expired))
 	}
 }
 
@@ -441,13 +521,20 @@ func (p *Pool) PoolServiceLoop() {
 func (p *Pool) RemoveFromPool(txHash common.Hash) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if _, ok := p.memPool[txHash]; !ok {
+	item, ok := p.heapItems[txHash]
+	if !ok {
 		return errors.New("transaction not in mempool")
 	}
-	item := p.heapItems[txHash]
 	heap.Remove(&p.txHeap, item.idx) // O(log n) — no full rebuild
 	delete(p.heapItems, txHash)
 	delete(p.memPool, txHash)
+	if item.from != (types.Address{}) {
+		if n := p.perAddr[item.from] - 1; n <= 0 {
+			delete(p.perAddr, item.from)
+		} else {
+			p.perAddr[item.from] = n
+		}
+	}
 	p.graph.RemoveTx(txHash) // rewire CPFP links for orphaned descendants
 	poolTxRemovedTotal.Inc()
 	p.calcInfo()

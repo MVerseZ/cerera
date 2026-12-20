@@ -85,7 +85,7 @@ func buildFaucetTestNode(faucetAddr types.Address, nodeKey *mldsa.PrivateKey, mu
 	p := mempool.(*pool.Pool)
 	val.SetPool(p)
 	p.SetTxValidator(func(tx *types.GTransaction) bool {
-		return val.ValidateRawTransaction(*tx)
+		return val.ValidateRawTransaction(tx)
 	})
 	return val, vault, bc, p, nil
 }

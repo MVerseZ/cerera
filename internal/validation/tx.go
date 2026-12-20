@@ -105,7 +105,9 @@ func ValidateFaucetTx(signer types.Signer, tx *types.GTransaction, authorizedFau
 }
 
 // ValidateMempoolTx applies admission rules for transactions entering the mempool or P2P.
-func ValidateMempoolTx(signer types.Signer, tx types.GTransaction, vault *storage.D5Vault, txTable *storage.TxTable, authorizedFaucet types.Address) error {
+// The transaction is passed by pointer so the recovered sender is cached on it
+// (tx.From()) for downstream accounting such as the pool per-account cap.
+func ValidateMempoolTx(signer types.Signer, tx *types.GTransaction, vault *storage.D5Vault, txTable *storage.TxTable, authorizedFaucet types.Address) error {
 	if vault == nil {
 		return errors.New("vault not initialized")
 	}
@@ -115,10 +117,10 @@ func ValidateMempoolTx(signer types.Signer, tx types.GTransaction, vault *storag
 
 	switch tx.Type() {
 	case types.FaucetTxType:
-		if err := ValidateFaucetTx(signer, &tx, authorizedFaucet, vault.Get(authorizedFaucet)); err != nil {
+		if err := ValidateFaucetTx(signer, tx, authorizedFaucet, vault.Get(authorizedFaucet)); err != nil {
 			return err
 		}
-		sender, err := RecoverSender(signer, &tx)
+		sender, err := RecoverSender(signer, tx)
 		if err != nil {
 			return err
 		}
@@ -139,7 +141,7 @@ func ValidateMempoolTx(signer types.Signer, tx types.GTransaction, vault *storag
 		return fmt.Errorf("unknown transaction type: %d", tx.Type())
 	}
 
-	sender, err := RecoverSender(signer, &tx)
+	sender, err := RecoverSender(signer, tx)
 	if err != nil {
 		return err
 	}
@@ -147,7 +149,7 @@ func ValidateMempoolTx(signer types.Signer, tx types.GTransaction, vault *storag
 
 	// Exact nonce is required when applying txs in order. Mempool admission
 	// must allow acc.Nonce, acc.Nonce+1, ... so several sends can queue.
-	if err := ValidateLegacyTx(vault, tx, sender, false); err != nil {
+	if err := ValidateLegacyTx(vault, *tx, sender, false); err != nil {
 		return err
 	}
 	if acc := vault.Get(sender); acc != nil && tx.Nonce() < acc.Nonce {

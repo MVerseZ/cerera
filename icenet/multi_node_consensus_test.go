@@ -100,7 +100,7 @@ func TestTwoNodeConsensusFinalizesFaucetBlock(t *testing.T) {
 	defer mempool.Stop()
 	p := mempool.(*pool.Pool)
 	valA.SetPool(p)
-	p.SetTxValidator(func(tx *types.GTransaction) bool { return valA.ValidateRawTransaction(*tx) })
+	p.SetTxValidator(func(tx *types.GTransaction) bool { return valA.ValidateRawTransaction(tx) })
 
 	bvA := *valA.GetBlockValidator()
 	bvA.ExpectedDifficulty = nil
